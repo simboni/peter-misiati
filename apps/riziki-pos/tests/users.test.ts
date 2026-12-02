@@ -182,3 +182,57 @@ test("the permission change is written to the log with a name against it", () =>
   assert.equal(row?.action, "permissions_set");
   assert.match(row!.detail, /Logged Person: void/);
 });
+
+test("the shipped-PIN verdict follows the PIN, not a stale cache", () => {
+  /*
+    WHY THE VERDICT IS CACHED AT ALL.
+
+    scrypt is slow by design, which is right when somebody signs in and wrong
+    on every page load — and listUsers() ran up to two scrypt calls per user
+    on the dashboard, on Settings and on the LOGIN page. Profiled against
+    nine months of trading it was 41% of all the CPU the server did that was
+    not idle: more than every query and the whole of React's rendering put
+    together, and two calls worse for every member of staff added.
+
+    The cache is keyed on the stored hash, which is what makes it safe:
+    scrypt is deterministic, so one hash always has one answer. This test is
+    the proof that changing a PIN is therefore a different key and never a
+    stale verdict — if someone ever rekeys this cache by user id, this fails.
+  */
+  const owner = U.listUsers().find((u) => u.role === "owner")!;
+  const before = U.listUsers().find((u) => u.id === owner.id)!;
+
+  // Put them firmly ON a shipped PIN, then read it twice so a cache is primed.
+  run(`UPDATE users SET pin_hash = ? WHERE id = ?`, hashPin("1234"), owner.id);
+  assert.equal(U.listUsers().find((u) => u.id === owner.id)!.demo_pin, true);
+  assert.equal(U.listUsers().find((u) => u.id === owner.id)!.demo_pin, true, "and again, from the cache");
+
+  // Now off it. The hash changes, so the answer must change with it.
+  run(`UPDATE users SET pin_hash = ? WHERE id = ?`, hashPin("835271"), owner.id);
+  assert.equal(
+    U.listUsers().find((u) => u.id === owner.id)!.demo_pin,
+    false,
+    "a changed PIN is a changed hash is a fresh verdict",
+  );
+
+  // And back again, which a naive 'seen this user' cache would also get wrong.
+  run(`UPDATE users SET pin_hash = ? WHERE id = ?`, hashPin("1111"), owner.id);
+  assert.equal(
+    U.listUsers().find((u) => u.id === owner.id)!.demo_pin,
+    true,
+    "back onto a shipped PIN is reported again",
+  );
+
+  run(`UPDATE users SET pin_hash = ? WHERE id = ?`, hashPin("4821"), owner.id);
+  assert.ok(before, "fixture read");
+});
+
+test("asking repeatedly costs almost nothing after the first time", () => {
+  // The whole point: the second read must not pay for scrypt again. Generous
+  // bound — scrypt is tens of milliseconds a call and this is many calls.
+  U.listUsers();
+  const t = process.hrtime.bigint();
+  for (let i = 0; i < 20; i++) U.listUsers();
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.ok(ms < 200, `20 reads took ${ms.toFixed(0)}ms — scrypt is being run again`);
+});

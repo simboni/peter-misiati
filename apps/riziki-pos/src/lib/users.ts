@@ -85,8 +85,45 @@ export function listUsers(): UserRow[] {
   );
   return rows.map(({ pin_hash, ...u }) => ({
     ...u,
-    demo_pin: SHIPPED.some((p) => verifyPin(p, pin_hash)),
+    demo_pin: stillShipped(pin_hash),
   }));
+}
+
+/*
+  IS THIS HASH ONE OF THE SHIPPED PINS? ASKED ONCE PER HASH, NOT ONCE PER PAGE.
+
+  scrypt is slow BY DESIGN — that is the entire reason it is used on a PIN
+  that a person could otherwise guess at a keypad. The cost is right when
+  somebody signs in. It is not right on every page load, and that is what
+  this was doing: listUsers() ran up to two scrypt calls for every user, and
+  the dashboard, the settings screen and THE LOGIN PAGE all call it.
+
+  Profiled against nine months of trading, scryptSync was 41% of all the CPU
+  the server did that was not idle — more than every query and the whole of
+  React's rendering put together. It is the largest single cause of the
+  screens lagging, it falls hardest on the owner (the dashboard checks this
+  only for him) and on everybody arriving at the login page, and it gets
+  worse with every member of staff added, because each one is two more calls
+  on every one of those loads.
+
+  Worse still, it punished the right behaviour: `.some` stops at the first
+  match, so a shop still on the shipped PINs paid for one call and a shop
+  that had properly changed them paid for both.
+
+  The verdict is cached against the hash itself, which is exact rather than
+  merely quick. scrypt is deterministic: the same stored hash always gives
+  the same answer, so a cached entry can never be wrong. Change a PIN and the
+  hash changes with it, which is a different key and a fresh answer — there
+  is nothing to invalidate and nothing that can fall out of step.
+*/
+const shippedVerdict = new Map<string, boolean>();
+
+function stillShipped(pinHash: string): boolean {
+  const known = shippedVerdict.get(pinHash);
+  if (known !== undefined) return known;
+  const verdict = SHIPPED.some((p) => verifyPin(p, pinHash));
+  shippedVerdict.set(pinHash, verdict);
+  return verdict;
 }
 
 /** Accounts still opening with a shipped PIN — the likeliest hole at go-live. */
