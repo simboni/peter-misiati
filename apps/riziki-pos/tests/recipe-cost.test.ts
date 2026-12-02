@@ -186,3 +186,59 @@ test("the mix's own line never appears as an uncosted sale", () => {
     assert.ok(row.id !== null && row.id > 0, `${row.name} is a real item, not a mix parent`);
   }
 });
+
+test("each ingredient carries its selling price beside its buying price", () => {
+  /*
+    THE CONFUSION THIS ENDS.
+
+    The recipe showed one figure per ingredient — "C-BASE 500 g at KES
+    1,299.20/kg" — and that figure is the BUYING price, because a batch costs
+    what the chemicals cost. The shop read it as the selling price, raised the
+    selling price to 2,000, saw the line stand still, and reported prices not
+    changing. Three times.
+
+    So both numbers now ride on the ingredient, each named on the screen. The
+    selling price is carried for display only and must never reach a sum here:
+    the test below is what holds that line.
+  */
+  const f = formulaNamed("%");
+  const version = currentVersion(f.id)!;
+  const cost = recipeCost(version.id, version.ref_size_milli);
+  const first = cost.ingredients.find((i) => i.itemId !== null);
+  assert.ok(first, "the recipe has at least one stocked ingredient");
+
+  // Give it two plainly different figures and check both arrive, unmixed.
+  run(`UPDATE items SET cost_cents = 129920, price_cents = 200000 WHERE id = ?`, first!.itemId);
+  const after = recipeCost(version.id, version.ref_size_milli);
+  const line = after.ingredients.find((i) => i.itemId === first!.itemId)!;
+
+  assert.equal(line.unitCostCents, 129920, "the buying price is what it cost");
+  assert.equal(line.unitPriceCents, 200000, "the selling price rides along beside it");
+});
+
+test("what a batch costs is built from buying prices only", () => {
+  /*
+    The whole point. Raising what the shop CHARGES for a chemical must not
+    move what a batch of anything costs to make, or every margin in the system
+    becomes self-referential and a price rise would look like a cost rise.
+  */
+  const f = formulaNamed("%");
+  const version = currentVersion(f.id)!;
+  const stocked = recipeCost(version.id, version.ref_size_milli).ingredients.filter(
+    (i) => i.itemId !== null,
+  );
+  assert.ok(stocked.length, "something is stocked");
+
+  const before = recipeCost(version.id, version.ref_size_milli).totalCents;
+
+  // Treble every selling price in the recipe. Touch no cost.
+  for (const i of stocked) {
+    run(`UPDATE items SET price_cents = price_cents * 3 WHERE id = ?`, i.itemId);
+  }
+  const after = recipeCost(version.id, version.ref_size_milli);
+
+  assert.equal(after.totalCents, before, "trebling the selling prices changed nothing");
+  for (const i of after.ingredients.filter((x) => x.itemId !== null)) {
+    assert.notEqual(i.unitPriceCents, i.unitCostCents, "and the two are not the same number");
+  }
+});

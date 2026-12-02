@@ -194,14 +194,21 @@ export default async function FormulaDetailPage(props: {
     that go in, and until this was on the screen the only way to know whether a
     price was any good was to work it out on paper every time a chemical moved.
 
-    Only for the current version and only where the recipe is still mixed to
-    order: an old version is here to be read, and a recipe mixed in advance is
-    costed by the batch on the mixing board instead.
+    AT ALL TIMES NOW, INCLUDING ON A SUPERSEDED VERSION. It used to be hidden
+    on old versions on the reasoning that those are only there to be read. But
+    what the owner wants from an old version is exactly what it would cost to
+    make today — that is how he sees why it was replaced — and a blank where a
+    figure belongs reads as a system that has lost the number rather than as a
+    deliberate silence. Today's ingredient costs are used whichever version is
+    shown, and the heading says so when it is not the current one.
+
+    Margins stay on the current version only: a price to measure against
+    belongs to the recipe as it is sold now, not as it once was.
 
     Owner-only, like every other cost figure — `seesCost` is checked once and
     the whole block is simply absent for anybody else.
   */
-  const batchCost = seesCost && shown.is_current ? recipeCost(shown.id, shown.ref_size_milli) : null;
+  const batchCost = seesCost ? recipeCost(shown.id, shown.ref_size_milli) : null;
   const margins =
     seesCost && shown.is_current && formula.output_item_id === null
       ? bundles.map((b) => bundleMargin(shown.id, b))
@@ -383,7 +390,8 @@ export default async function FormulaDetailPage(props: {
           <Card className="mt-1.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="text-xs text-muted">
-                Chemicals for {formatQty(shown.ref_size_milli, shown.ref_unit)}
+                Chemicals for {formatQty(shown.ref_size_milli, shown.ref_unit)} — at buying prices
+                {shown.is_current ? "" : ", as they stand today"}
               </span>
               <span className="text-lg font-extrabold tnum">{formatKes(batchCost.totalCents)}</span>
             </div>
@@ -407,7 +415,14 @@ export default async function FormulaDetailPage(props: {
                     {i.name}
                     <span className="ml-1 text-muted tnum">
                       {formatQty(i.qtyMilli, i.unit)}
-                      {i.noCost ? "" : ` at ${formatKes(i.unitCostCents)}/${i.unit}`}
+                      {i.noCost ? "" : ` · buying ${formatKes(i.unitCostCents)}/${i.unit}`}
+                      {/* The selling price beside it, where the chemical is sold
+                          loose. It is in no sum on this screen — it is here so
+                          the figure that IS in the sum can never again be taken
+                          for it. */}
+                      {i.unitPriceCents > 0
+                        ? ` · sells ${formatKes(i.unitPriceCents)}/${i.unit}`
+                        : ""}
                     </span>
                   </span>
                   <span className={`tnum ${i.noCost ? "font-bold text-bad" : "text-muted"}`}>

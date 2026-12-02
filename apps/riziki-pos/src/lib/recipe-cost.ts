@@ -33,8 +33,22 @@ export interface RecipeIngredientCost {
   unit: string;
   /** How much this batch needs. */
   qtyMilli: number;
-  /** What one kg / L / piece of it cost, weighted average. */
+  /** What one kg / L / piece of it cost, weighted average. THE BUYING PRICE. */
   unitCostCents: number;
+  /**
+   * What the shop ASKS for one kg / L / piece of the same chemical, or 0 when
+   * it is not sold loose.
+   *
+   * It takes no part in any sum here and must not: a batch costs what the
+   * chemicals cost, never what they would have fetched. It is carried so the
+   * screen can print both numbers side by side, because printing only one of
+   * them is what caused the trouble. "C-BASE 500 g at KES 1,299.20/kg" was
+   * read as the selling price, the shop changed the selling price to 2,000,
+   * the line did not move, and it was reported three times as prices not
+   * changing. Both figures on the line, each named, and the question cannot
+   * be asked again.
+   */
+  unitPriceCents: number;
   /** `qtyMilli` at `unitCostCents`, rounded once — what this much of it cost. */
   costCents: number;
   /** Nothing is known about what this one cost. Counted as zero, which it is not. */
@@ -71,7 +85,10 @@ export function recipeCost(versionId: number, madeMilli: number): RecipeCost {
     const row =
       ing.itemId === null
         ? null
-        : get<{ cost_cents: number }>(`SELECT cost_cents FROM items WHERE id = ?`, ing.itemId);
+        : get<{ cost_cents: number; price_cents: number }>(
+            `SELECT cost_cents, price_cents FROM items WHERE id = ?`,
+            ing.itemId,
+          );
     const unitCostCents = row?.cost_cents ?? 0;
     return {
       itemId: ing.itemId,
@@ -79,6 +96,7 @@ export function recipeCost(versionId: number, madeMilli: number): RecipeCost {
       unit: ing.unit,
       qtyMilli: ing.qtyMilli,
       unitCostCents,
+      unitPriceCents: row?.price_cents ?? 0,
       costCents: Math.round((unitCostCents * ing.qtyMilli) / MILLI),
       noCost: unitCostCents <= 0,
     };
