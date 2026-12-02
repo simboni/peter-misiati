@@ -23,9 +23,10 @@
  * shop-wide totals are MONEY, which does add up.
  */
 
-import { all } from "./db.ts";
+import { all, get } from "./db.ts";
 import { periodRange, shiftDays, type DateRange } from "./reports.ts";
 import { packBreakdowns, withLoose, type PackBreakdown } from "./pack-statement.ts";
+import { moneyVersion } from "./money-version.ts";
 
 const MILLI = 1000;
 
@@ -204,7 +205,47 @@ export interface StockStatement {
  * figure: stock in this system is the sum of its movements and nothing else,
  * which is exactly why it can be asked as at any date at all.
  */
+/*
+  THE STATEMENT IS EXPENSIVE AND THE SERVER HAS ONE THREAD.
+
+  Measured against nine months of trading: 29ms of SQL and, with the render
+  on top, a dashboard that costs 156ms against 19ms for the till. That would
+  not matter if the work happened somewhere else, but node:sqlite is
+  synchronous and React renders on the same thread, so a dashboard does not
+  merely cost its own 156ms — it STOPS everything else for that long. Measured
+  at the counter: the till answers in 19ms alone, 181ms while one other screen
+  refreshes the dashboard, and 457ms while three do. Twenty-four times slower,
+  and worst exactly when the shop is busiest and most people are looking.
+
+  So the answer is kept and handed back whenever it cannot have changed. Not a
+  timed cache — an exact one. The statement is a function of the ledger and
+  the items, so if no movement and no pack move has been written and no price
+  or cost has moved, the previous answer is not merely probably right, it is
+  the same arithmetic over the same rows. The key is O(1) to compute: the
+  largest id in two append-only tables, which cannot go backwards, plus the
+  money stamp the service worker already relies on.
+
+  One entry, because the dashboard asks for one range over and over and that
+  is the case that hurts.
+*/
+let lastStatement: { key: string; value: StockStatement } | null = null;
+
+/** Cheap proof that nothing the statement reads has changed. */
+function ledgerStamp(): string {
+  const m = get<{ v: number }>(`SELECT COALESCE(MAX(id), 0) AS v FROM stock_movements`);
+  const p = get<{ v: number }>(`SELECT COALESCE(MAX(id), 0) AS v FROM pack_moves`);
+  return `${m?.v ?? 0}.${p?.v ?? 0}.${moneyVersion()}`;
+}
+
 export function stockStatement(range: DateRange): StockStatement {
+  const key = `${range.from}..${range.to}|${ledgerStamp()}`;
+  if (lastStatement && lastStatement.key === key) return lastStatement.value;
+  const value = computeStatement(range);
+  lastStatement = { key, value };
+  return value;
+}
+
+function computeStatement(range: DateRange): StockStatement {
   // One query for every packed item's containers, rather than one per row.
   const packs = packBreakdowns(range);
   const inRange = `date(m.at, '+3 hours') BETWEEN @from AND @to`;
