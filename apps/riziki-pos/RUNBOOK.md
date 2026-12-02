@@ -167,8 +167,25 @@ It prints the commit, the branch and when it was built.
 
 ```
 crontab -e
-0 3 * * * cd /root/peter-misiati/apps/riziki-pos && sh deploy/auto-update.sh >> /var/log/riziki-deploy.log 2>&1
+CRON_TZ=Africa/Nairobi
+30 3 * * * cd /root/peter-misiati/apps/riziki-pos && sh deploy/auto-update.sh >> /var/log/riziki-deploy.log 2>&1
 ```
+
+**`CRON_TZ` is not decoration.** This server keeps UTC and the shop keeps EAT,
+three hours ahead, so a bare `30 3` fires at half past six in the morning
+Nairobi time — an hour and a half before the doors open, with a job that
+rebuilds images and recreates containers and deliberately never rolls back.
+The line above puts all three jobs on the clock the shop actually lives on.
+Put `CRON_TZ=Africa/Nairobi` once at the top of the crontab and every line
+below it follows.
+
+
+**Three jobs, three slots, and they must not share one.** The snapshot runs at
+02:30, the offsite upload at 03:00, this at 03:30. This one rebuilds the images
+and recreates the containers, so running it while the offsite job is reading
+`data/backups/` out of the one it is replacing is a race with nothing to gain.
+An earlier version of this page gave 03:00 for both.
+
 
 `auto-update.sh` fetches, and if the branch has not moved it does nothing and
 says so. If it has, it takes a database snapshot, deploys, waits for the public
@@ -279,6 +296,7 @@ Nightly, on the server, at 2:30am Nairobi:
 ```
 crontab -l                    # look for: npm run backup
 crontab -e                    # add it if it is missing:
+CRON_TZ=Africa/Nairobi
 30 2 * * * cd /root/peter-misiati/apps/riziki-pos && docker compose exec -T pos npm run backup
 ```
 
@@ -327,10 +345,12 @@ rclone mkdir gdrive:riziki-backups
 sh deploy/offsite-backup.sh
 ```
 
-Then have it run itself, half an hour after the nightly snapshot:
+Then have it run itself, half an hour after the nightly snapshot — and half an
+hour before the self-deploy above, which recreates the containers:
 
 ```
 crontab -e
+CRON_TZ=Africa/Nairobi
 0 3 * * * cd /root/peter-misiati/apps/riziki-pos && sh deploy/offsite-backup.sh >> /var/log/riziki-offsite.log 2>&1
 ```
 

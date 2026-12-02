@@ -26,7 +26,16 @@
 # Set it up once:
 #
 #   crontab -e
-#   0 3 * * * cd /root/peter-misiati/apps/riziki-pos && sh deploy/auto-update.sh >> /var/log/riziki-deploy.log 2>&1
+#   CRON_TZ=Africa/Nairobi
+#   30 3 * * * cd /root/peter-misiati/apps/riziki-pos && sh deploy/auto-update.sh >> /var/log/riziki-deploy.log 2>&1
+#
+# CRON_TZ because this server keeps UTC and Nairobi is three hours ahead of it.
+# Without that line "3am" is half past six in the morning at the shop, and the
+# sentence above about nobody selling stops being true an hour and a half later.
+#
+# 03:30, not 03:00, and the half hour is not arbitrary. The snapshot runs at
+# 02:30 and the offsite upload at 03:00; this recreates the containers, so it
+# must not run while the upload is reading backups out of the one it replaces.
 #
 # And read it whenever you wonder what the shop is running:
 #

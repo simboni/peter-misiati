@@ -84,6 +84,7 @@ Nightly snapshot on the server (cron on the VPS host):
 
 ```bash
 crontab -e
+CRON_TZ=Africa/Nairobi   # the server keeps UTC; the shop is three hours ahead
 # 2:30 am Nairobi time, every night:
 30 2 * * * docker compose -f /path/to/apps/riziki-pos/docker-compose.yml exec -T pos npm run backup
 ```
