@@ -1,0 +1,136 @@
+#!/bin/sh
+# Why does the shelf disagree with the system for one product?
+#
+#   sh deploy/trace-stock.sh ufacid
+#   sh deploy/trace-stock.sh "caustic"        # part of the name is enough
+#
+# Reported as: "Ufacid, 20 on the shelf and 9 in the system." The system's
+# figure is never typed in — it is the sum of every movement ever recorded
+# against that product — so a disagreement is always one of a short list of
+# things, and this prints every one of them for the product you name.
+#
+# Read-only. Safe while the shop is selling.
+
+set -u
+COMPOSE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$COMPOSE_DIR"
+
+NEEDLE="${1:-}"
+if [ -z "$NEEDLE" ]; then
+  echo "Which product? e.g.  sh deploy/trace-stock.sh ufacid"
+  exit 2
+fi
+
+docker compose exec -T -e NEEDLE="$NEEDLE" pos node -e '
+const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync(process.env.RIZIKI_DB || "/app/data/riziki.db", { readOnly: true });
+const needle = `%${process.env.NEEDLE}%`;
+const q = (sql, ...a) => db.prepare(sql).all(...a);
+const one = (sql, ...a) => db.prepare(sql).get(...a);
+
+const U = (milli, unit) => `${(milli / 1000).toFixed(3).replace(/\.?0+$/, "")} ${unit}`;
+const head = (s) => { console.log(`\n${s}`); console.log("-".repeat(60)); };
+
+const items = q(
+  `SELECT i.id, i.name, i.canonical_unit AS unit, i.active, i.sellable, i.kind,
+          i.size_milli, i.unit_label, c.name AS chemical
+     FROM items i LEFT JOIN chemicals c ON c.id = i.chemical_id
+    WHERE i.name LIKE ? OR c.name LIKE ?
+    ORDER BY i.active DESC, i.id`,
+  needle, needle,
+);
+
+if (!items.length) { console.log(`Nothing matches "${process.env.NEEDLE}".`); process.exit(0); }
+
+head(`1. EVERY PRODUCT MATCHING "${process.env.NEEDLE}"`);
+if (items.length > 1) {
+  console.log("  !! More than one. This is the commonest cause of a shelf that");
+  console.log("     disagrees: deliveries booked against one and sales rung up");
+  console.log("     against the other. The shelf holds the total; the system");
+  console.log("     splits it. Check the two figures below add up to what is there.");
+  console.log("");
+}
+for (const it of items) {
+  const held = one(`SELECT COALESCE(SUM(delta_milli),0) AS v FROM stock_movements WHERE item_id = ?`, it.id).v;
+  console.log(`  #${it.id}  ${it.name}${it.active ? "" : "  (RETIRED)"}${it.sellable ? "" : "  (not sold)"}`);
+  console.log(`        chemical: ${it.chemical ?? "—"}   kind: ${it.kind}   container: ${it.unit_label} of ${U(it.size_milli, it.unit)}`);
+  console.log(`        SYSTEM SAYS: ${U(held, it.unit)}`);
+}
+
+for (const it of items) {
+  head(`2. HOW #${it.id} ${it.name} GOT TO ITS FIGURE`);
+  const byReason = q(
+    `SELECT reason, COUNT(*) AS n, COALESCE(SUM(delta_milli),0) AS v
+       FROM stock_movements WHERE item_id = ? GROUP BY reason ORDER BY ABS(SUM(delta_milli)) DESC`,
+    it.id,
+  );
+  let net = 0;
+  for (const r of byReason) {
+    net += r.v;
+    const sign = r.v >= 0 ? "+" : "−";
+    console.log(`  ${r.reason.padEnd(15)}${String(r.n).padStart(5)} time(s)  ${sign}${U(Math.abs(r.v), it.unit).padStart(12)}`);
+  }
+  console.log(`  ${" ".repeat(33)}${"-".repeat(13)}`);
+  console.log(`  ${"WHAT IS LEFT".padEnd(33)}${U(net, it.unit).padStart(13)}`);
+  if (net < 0) console.log("  !! NEGATIVE. More has been sold than was ever booked in.");
+
+  head(`3. THE LAST 25 MOVEMENTS OF #${it.id}, NEWEST FIRST`);
+  const moves = q(
+    `SELECT m.id, m.at, m.delta_milli AS d, m.reason, m.ref_type, m.ref_id, u.name AS who, m.note
+       FROM stock_movements m LEFT JOIN users u ON u.id = m.user_id
+      WHERE m.item_id = ? ORDER BY m.id DESC LIMIT 25`,
+    it.id,
+  );
+  const total = one(`SELECT COALESCE(SUM(delta_milli),0) AS v FROM stock_movements WHERE item_id = ?`, it.id).v;
+  let running = total;
+  for (const m of moves) {
+    const when = String(m.at).slice(0, 16);
+    const sign = m.d >= 0 ? "+" : "−";
+    console.log(
+      `  ${when}  ${sign}${U(Math.abs(m.d), it.unit).padStart(11)}  ${String(m.reason).padEnd(14)}` +
+      `  after ${U(running, it.unit).padStart(11)}  ${m.ref_type ? m.ref_type + "#" + m.ref_id : ""} ${m.who ?? ""}${m.note ? " · " + m.note : ""}`,
+    );
+    running -= m.d;
+  }
+  if (!moves.length) console.log("  (nothing has ever been recorded against this product)");
+
+  head(`4. WHAT IS IN CONTAINERS, FOR #${it.id}`);
+  // Packing is a BREAKDOWN of the same quantity, never extra stock. If the
+  // shop counted jerricans and the screen showed weight, that is not a loss.
+  const packs = q(
+    `SELECT b.size_milli AS size, COALESCE(SUM(p.delta),0) AS filled
+       FROM pack_moves p JOIN bundles b ON b.id = p.bundle_id
+      WHERE p.item_id = ? GROUP BY b.size_milli HAVING filled <> 0 ORDER BY b.size_milli DESC`,
+    it.id,
+  );
+  if (!packs.length) console.log("  nothing is pre-filled — it is all loose");
+  else {
+    let inPacks = 0;
+    for (const p of packs) {
+      inPacks += p.filled * p.size;
+      console.log(`  ${String(p.filled).padStart(4)} × ${U(p.size, it.unit).padEnd(10)} = ${U(p.filled * p.size, it.unit)}`);
+    }
+    console.log(`  loose: ${U(total - inPacks, it.unit)}   ·   ALL TOGETHER: ${U(total, it.unit)}`);
+    console.log("  Counting containers and reading the weight off the screen are");
+    console.log("  two different questions. Both numbers above are the same stock.");
+  }
+}
+
+head("5. SO WHERE DOES A DIFFERENCE COME FROM?");
+console.log("  The system figure is not typed in anywhere — it is the sum of");
+console.log("  section 2. If the shelf holds more than the system says, then one");
+console.log("  of these happened and section 3 will show which:");
+console.log("");
+console.log("   a) Two products with the same name — see section 1.");
+console.log("   b) A delivery that arrived and was never booked in. Commonest.");
+console.log("   c) A batch recorded on the mixing board that was never mixed,");
+console.log("      or mixed twice on paper. Look for batch_consume in section 3.");
+console.log("   d) A sale rung up that was not handed over, or rung up twice.");
+console.log("   e) Containers counted against a weight on screen — section 4.");
+console.log("");
+console.log("  And if the shelf holds LESS than the system says: goods out");
+console.log("  without a sale, or a delivery booked that never arrived.");
+console.log("");
+console.log("  Put it right with a stock take, which records the correction and");
+console.log("  who made it rather than quietly editing the past.");
+'
