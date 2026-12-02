@@ -5,6 +5,7 @@ import { currentUser, grantedTo } from "@/lib/auth";
 import { BottomNav, MenuDrawer } from "@/components/nav";
 import OfflineStatus from "@/components/offline-status";
 import AppHeader from "@/components/app-header";
+import { moneyVersion } from "@/lib/money-version.ts";
 import OfflineNotice from "@/components/offline-notice";
 import RegisterSW from "@/components/register-sw";
 import { signOut } from "@/app/actions/session";
@@ -45,8 +46,21 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const logo = markSrc();
   const user = await currentUser();
 
+  /*
+    The stamp the service worker checks a saved screen against.
+
+    One scan of about a hundred rows on a layout that is already dynamic, so
+    it costs nothing worth measuring — and it is what lets the worker show a
+    saved till INSTANTLY rather than waiting twelve seconds to discover that
+    nothing had changed. React 19 hoists this into <head>; it is read out of
+    the cached HTML by sw.js and never by the page itself. Signed-in pages
+    only: the login screen is never cached and has no prices on it.
+  */
+  const money = user ? moneyVersion() : null;
+
   return (
     <html lang="en">
+      {money ? <meta name="money-version" content={money} /> : null}
       <body className="min-h-dvh">
         <RegisterSW />
         {/* Nothing is reserved down the side any more: the menu is a drawer

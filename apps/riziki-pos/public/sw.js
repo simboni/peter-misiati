@@ -134,6 +134,30 @@ const MUST_BE_FRESH = [
 /** And when we hold nothing, so waiting is the only option worth taking. */
 const NO_FALLBACK_MS = 12000;
 
+/**
+ * How long to spend ASKING whether the saved copy is still right.
+ *
+ * WAITING WAS THE WRONG INSTRUMENT, AND THIS IS WHAT REPLACES IT.
+ *
+ * Making the money screens wait for the network was correct and unusable: it
+ * spent up to twelve seconds on every single screen load, all day, to guard
+ * against a price change that happens a few times a week. The shop reported
+ * it as the screens lagging in the evenings, which is precisely when the line
+ * into town is at its worst — the fix was costing most exactly when it could
+ * least be afforded.
+ *
+ * The question was never "is this copy old?" but "has anything I would charge
+ * for changed since it was saved?", and that answer is a few bytes rather
+ * than a whole rendered page. Each page carries the stamp it was built with;
+ * /api/money-version returns today's. Equal means the saved screen is
+ * provably right and goes up at once, with no wait at all.
+ *
+ * Short, because this is meant to be the fast path. If the check cannot be
+ * had in this time the worker falls back to the ordinary trade rather than
+ * adding its own delay to the one it was trying to avoid.
+ */
+const VERSION_CHECK_MS = 1200;
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
@@ -290,13 +314,29 @@ async function networkFirst(request, url) {
     How long to wait before giving up and serving the saved copy.
 
     A cached screen normally buys the short budget: 2.5 seconds, then show
-    what we have. The till does not get that shortcut — see MUST_BE_FRESH. On
-    a slow link it waits, because the alternative is charging the wrong money.
+    what we have. A money screen first tries to earn the saved copy outright
+    — see VERSION_CHECK_MS — and only falls back to waiting when it cannot.
   */
   const fresh = MUST_BE_FRESH.some(
     (path) => url.pathname === path || url.pathname.startsWith(`${path}/`),
   );
-  const budget = cached && !fresh ? SLOW_NETWORK_MS : NO_FALLBACK_MS;
+
+  let budget = cached ? SLOW_NETWORK_MS : NO_FALLBACK_MS;
+
+  if (fresh && cached) {
+    const [was, now] = await Promise.all([stampOf(cached), currentStamp()]);
+    if (was && now && was === now) {
+      // Nothing chargeable has moved since this was saved. It is not a stale
+      // copy being tolerated — it is the current answer, and it is already
+      // here. Freshen it behind the screen so the next load is warm too.
+      revalidate(request, key);
+      return cached;
+    }
+    // Known to differ: the saved copy IS wrong, so waiting is worth it. If
+    // either stamp could not be read we learned nothing, and adding a long
+    // wait on top of a failed check is how this went wrong the first time.
+    budget = was && now ? NO_FALLBACK_MS : SLOW_NETWORK_MS;
+  }
 
   try {
     const response = await fetchWithTimeout(request, budget);
@@ -327,6 +367,32 @@ async function networkFirst(request, url) {
 }
 
 /** Best-effort refresh of a copy just served stale. Never throws. */
+/** The money stamp a saved page was built with, or null if it has none. */
+async function stampOf(cached) {
+  try {
+    const text = await cached.clone().text();
+    const m = text.match(/name="money-version"\s+content="([^"]*)"/);
+    return m && m[1] ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Today's stamp, in a few bytes. Null on anything at all going wrong. */
+async function currentStamp() {
+  try {
+    const r = await fetchWithTimeout(
+      new Request("/api/money-version", { credentials: "same-origin" }),
+      VERSION_CHECK_MS,
+    );
+    if (!r || !r.ok) return null;
+    const text = (await r.text()).trim();
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
 function revalidate(request, key) {
   fetch(request)
     .then(async (response) => {

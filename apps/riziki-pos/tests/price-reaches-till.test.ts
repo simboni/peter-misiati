@@ -144,13 +144,48 @@ test("the till is on the list of screens that must not be served stale", () => {
   assert.match(list![1], /"\/sell"/, "the till is on it");
 });
 
-test("a cached copy no longer shortcuts the wait for the till", () => {
-  // The budget is the short one ONLY for a cached screen that may be stale.
+test("a money screen proves its saved copy is current instead of waiting", () => {
+  /*
+    THE SECOND FIX, AND WHY THE FIRST ONE HAD TO GO.
+
+    The first fix made these screens wait for the network rather than ever
+    show a saved copy. It was correct and unusable: up to twelve seconds on
+    every load, all day, against a price change that happens a few times a
+    week — and worst in the evenings, when the line into town is worst. The
+    shop reported it as the screens lagging.
+
+    So the worker asks instead of waits. The page carries the stamp it was
+    built with, /api/money-version returns today's, and equal means the saved
+    screen is provably right and goes up with no wait at all.
+  */
+  assert.match(SW, /const \[was, now\] = await Promise\.all\(\[stampOf\(cached\), currentStamp\(\)\]\);/);
   assert.match(
     SW,
-    /const budget = cached && !fresh \? SLOW_NETWORK_MS : NO_FALLBACK_MS;/,
-    "the short budget is conditional on the screen being allowed to be stale",
+    /if \(was && now && was === now\) \{[\s\S]*?return cached;/,
+    "a matching stamp returns the saved copy immediately",
   );
+});
+
+test("a failed stamp check must not add a long wait of its own", () => {
+  /*
+    The exact shape of the regression that caused the lag. If the check
+    cannot be had, the worker has learned nothing — and stacking a
+    twelve-second wait on top of a check that already timed out is how a fix
+    for stale prices turned into a complaint about slow screens.
+  */
+  assert.match(
+    SW,
+    /budget = was && now \? NO_FALLBACK_MS : SLOW_NETWORK_MS;/,
+    "only a stamp KNOWN to differ earns the long wait",
+  );
+});
+
+test("the stamp is read from the page and fetched in a few bytes", () => {
+  assert.match(SW, /name="money-version"/, "read out of the saved HTML");
+  assert.match(SW, /\/api\/money-version/, "and asked for over the wire");
+  assert.match(SW, /const VERSION_CHECK_MS = \d+;/, "with a budget of its own");
+  const ms = Number(SW.match(/const VERSION_CHECK_MS = (\d+);/)![1]);
+  assert.ok(ms < 2500, `the check must be quicker than the thing it replaces, got ${ms}ms`);
 });
 
 test("but a dead line still opens the till, without waiting out the long budget", () => {

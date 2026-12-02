@@ -80,6 +80,20 @@ export function db(): DatabaseSync {
   const conn = new DatabaseSync(DB_PATH);
   conn.exec("PRAGMA journal_mode = WAL");
   conn.exec("PRAGMA foreign_keys = ON");
+  /*
+    Wait for a busy writer instead of refusing at once.
+
+    WAL lets readers run while a write is in progress, but two WRITERS still
+    take turns, and SQLite's default patience is zero: the second one fails
+    immediately with SQLITE_BUSY. At the counter that is not a slow sale, it
+    is a refused one — and the moment it becomes likely is the moment two
+    devices are selling at once and the offline outbox is draining behind
+    them, which is peak hour, which is exactly when nobody can afford it.
+
+    Five seconds is far longer than any write here takes; it is a ceiling for
+    a pile-up, not a delay anybody will meet in normal trade.
+  */
+  conn.exec("PRAGMA busy_timeout = 5000");
 
   const schema = readFileSync(join(process.cwd(), "src", "lib", "schema.sql"), "utf8");
   conn.exec(schema);
