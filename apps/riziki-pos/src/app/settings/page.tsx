@@ -17,6 +17,7 @@ import {
 import { formatDateTime, formatKes, toCents, fromCents, businessDate } from "@/lib/units";
 import { buildStamp } from "@/lib/build-stamp";
 import { oversellPolicy, setOversellPolicy } from "@/lib/borrowing";
+import { discountNeedsPin, setDiscountNeedsPin } from "@/lib/discounting";
 import { booksStart } from "@/lib/reports";
 import { get } from "@/lib/db";
 import {
@@ -191,6 +192,14 @@ async function saveOversell(formData: FormData): Promise<void> {
   revalidatePath("/mix");
 }
 
+async function saveDiscountPin(formData: FormData): Promise<void> {
+  "use server";
+  const by = await guard();
+  setDiscountNeedsPin(formData.get("discount_pin") === "1", by);
+  revalidatePath("/settings");
+  revalidatePath("/sell");
+}
+
 async function saveShop(formData: FormData): Promise<void> {
   "use server";
   const by = await guard();
@@ -271,6 +280,7 @@ export default async function SettingsPage(props: {
   const users = listUsers();
   const granted = new Map(users.map((u) => [u.id, grantedTo(u)] as const));
   const oversell = oversellPolicy();
+  const discountPin = discountNeedsPin();
   const books = booksStart();
   const firstSaleDate =
     get<{ d: string }>(
@@ -569,6 +579,34 @@ export default async function SettingsPage(props: {
             on the server and this will fill in.
           </p>
         )}
+      </Card>
+
+      <SectionLabel>Giving a discount</SectionLabel>
+      <Card>
+        <form action={saveDiscountPin} className="space-y-2.5 xl:space-y-3">
+          <Field
+            label="When a price goes below the floor"
+            hint="The floor sits close to what the thing cost, so going under it gives the shop's money away. Asking for your PIN is right when you are here to be asked — and loses the sale when you are at a supplier and a wholesale customer is haggling at the counter."
+          >
+            <select className={inputClass} name="discount_pin" defaultValue={discountPin ? "1" : "0"}>
+              <option value="1">Ask for the owner&apos;s PIN</option>
+              <option value="0">Allow it — and write it down</option>
+            </select>
+          </Field>
+          <p className="text-xs text-muted">
+            {discountPin
+              ? "Nobody may sell below the floor without your PIN. Each one is recorded either way."
+              : "Anyone at the counter may go below the floor. Every one is still written to the activity log with the product, the list price, what was charged and who charged it — you are trading approving them for reading them."}
+          </p>
+          <p className="text-xs text-muted">
+            Selling ABOVE the ceiling always asks for your PIN, whatever this is set to. That is not
+            a discount somebody negotiated, it is a customer being overcharged, and you hear about
+            that one after they have gone.
+          </p>
+          <Button type="submit" className="w-full">
+            Save
+          </Button>
+        </form>
       </Card>
 
       <SectionLabel>Selling past zero</SectionLabel>

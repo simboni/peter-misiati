@@ -24,6 +24,7 @@ import { all, get, run, tx, postMovement, stockOf, audit, type Item, type PriceB
 import { filledOf, takeFilled, openForLoose, returnFilled } from "./packing.ts";
 import { allowanceOf, refusal, oversellPolicy, type OversellPolicy } from "./borrowing.ts";
 import { verifyPin } from "./pin.ts";
+import { discountNeedsPin } from "./discounting.ts";
 import { ownerPinThrottle } from "./login-guard.ts";
 import { findBundle } from "./bundles.ts";
 import { mixFor, currentVersion } from "./production.ts";
@@ -479,7 +480,12 @@ export function recordSale(input: RecordSaleInput): RecordSaleResult {
           `${l.item.name}: ${formatKes(l.listPriceCents)}${per} → ${formatKes(charged)}${per}` +
             (breach
               ? ` (${breach === "below_floor" ? "below the floor" : "above the ceiling"}, ` +
-                `authorised by user ${input.floorOverrideBy})`
+                (input.floorOverrideBy
+                  ? `authorised by user ${input.floorOverrideBy})`
+                  : // The PIN is switched off for discounts. The line is still
+                    // written — that is the whole trade the owner made — and it
+                    // must not read as though somebody approved it.
+                    `no PIN required, the shop has discounts open)`)
               : ""),
         );
       }
@@ -531,7 +537,12 @@ function resolveFormulaBundle(
   if (!Number.isInteger(line.unitPriceCents) || line.unitPriceCents < 0) {
     throw new SaleError("bad_price", "That price is not a valid amount.");
   }
-  if (bundle.floorCents > 0 && line.unitPriceCents < bundle.floorCents && !input.floorOverrideBy) {
+  if (
+    bundle.floorCents > 0 &&
+    line.unitPriceCents < bundle.floorCents &&
+    !input.floorOverrideBy &&
+    discountNeedsPin()
+  ) {
     throw new SaleError(
       "below_floor",
       `That is below the least it may go for (${formatKes(bundle.floorCents)}). ` +
@@ -704,7 +715,12 @@ function resolveLines(input: RecordSaleInput): ResolvedLine[] {
         throw new SaleError("bad_units", `How many ${formatQty(bundle.sizeMilli, item.canonical_unit)} of ${item.name}?`);
       }
 
-      if (bundle.floorCents > 0 && line.unitPriceCents < bundle.floorCents && !input.floorOverrideBy) {
+      if (
+        bundle.floorCents > 0 &&
+        line.unitPriceCents < bundle.floorCents &&
+        !input.floorOverrideBy &&
+        discountNeedsPin()
+      ) {
         throw new SaleError(
           "below_floor",
           `${item.name} ${formatQty(bundle.sizeMilli, item.canonical_unit)} at ` +
@@ -783,7 +799,17 @@ function resolveLines(input: RecordSaleInput): ResolvedLine[] {
       two ways of saying the same sentence.
     */
     const breach = priceBandCheck(item, line.unitPriceCents);
-    if (breach && !input.floorOverrideBy) {
+    /*
+      The two ends are no longer the same question.
+
+      Below the floor is a discount somebody negotiated, and whether that
+      needs the owner is now the owner's own setting — see `discounting.ts`.
+      Above the ceiling is a customer being overcharged, which no setting
+      switches off, because the shop does not hear about that one until it
+      has already lost them.
+    */
+    const needsOwner = breach === "below_floor" ? discountNeedsPin() : breach !== null;
+    if (breach && needsOwner && !input.floorOverrideBy) {
       throw new SaleError(
         breach,
         breach === "below_floor"

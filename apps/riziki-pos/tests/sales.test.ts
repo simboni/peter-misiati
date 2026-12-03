@@ -928,3 +928,107 @@ test("several units on one receipt are one movement for the whole quantity", () 
     `and how big each one was, so it can be checked against the receipt: ${latest.note}`,
   );
 });
+
+// ------------------------------------------- the discount PIN, on and off
+
+const { discountNeedsPin, setDiscountNeedsPin } = await import("../src/lib/discounting.ts");
+
+test("below the floor needs the owner's PIN, which is how it ships", () => {
+  assert.equal(discountNeedsPin(), true, "on by default — the safe end");
+  assert.throws(
+    () =>
+      recordSale({
+        clientUuid: uuid(),
+        userId: STAFF,
+        tier: "retail",
+        lines: [{ itemId: SOAP, units: 1, unitPriceCents: 5000 }], // floor is 7000
+        tenders: [{ method: "cash", amountCents: 5000 }],
+      }),
+    (e: unknown) => e instanceof SaleError && e.code === "below_floor",
+  );
+});
+
+test("the owner can switch that off, and then the counter may discount", () => {
+  /*
+    ASKED FOR BY THE SHOP. The floor sits close to cost, so the till asks for
+    the owner's PIN before going under it — right when he is in the back
+    office, wrong when he is at a supplier and a wholesale customer is
+    haggling over a drum at the counter. Then the rule does not protect the
+    margin, it loses the sale, or the price is agreed anyway and entered as
+    something else, which is worse than either.
+  */
+  setDiscountNeedsPin(false, OWNER);
+  assert.equal(discountNeedsPin(), false);
+
+  const sale = recordSale({
+    clientUuid: uuid(),
+    userId: STAFF,
+    tier: "retail",
+    lines: [{ itemId: SOAP, units: 1, unitPriceCents: 5000 }],
+    tenders: [{ method: "cash", amountCents: 5000 }],
+  });
+  assert.ok(sale.saleId > 0, "the attendant may now agree it alone");
+});
+
+test("but switching it off never writes off the record", () => {
+  /*
+    The whole trade the owner is making: he stops approving each one and
+    starts reading them afterwards. If the line were not written, he would
+    have given away the floor AND the audit in one setting, which is not a
+    trade anybody would agree to if it were put to them plainly.
+  */
+  setDiscountNeedsPin(false, OWNER);
+  const sale = recordSale({
+    clientUuid: uuid(),
+    userId: STAFF,
+    tier: "retail",
+    lines: [{ itemId: SOAP, units: 1, unitPriceCents: 5500 }],
+    tenders: [{ method: "cash", amountCents: 5500 }],
+  });
+
+  const logged = all<{ action: string; detail: string }>(
+    `SELECT action, detail FROM audit_log WHERE entity = 'sale_line' AND entity_id = ?`,
+    sale.saleId,
+  );
+  const below = logged.find((l) => l.action === "price_override_below_floor");
+  assert.ok(below, `the discount is still written down: ${JSON.stringify(logged)}`);
+  assert.match(below!.detail, /below the floor/);
+  assert.match(
+    below!.detail,
+    /no PIN required/,
+    "and it does not claim somebody approved it when nobody was asked",
+  );
+});
+
+test("and it never opens the ceiling, whatever it is set to", () => {
+  /*
+    Below the floor is a discount somebody negotiated. Above the ceiling is a
+    customer being overcharged — the shop does not hear about that one until
+    it has already lost them, so no setting switches it off.
+  */
+  setDiscountNeedsPin(false, OWNER);
+  const capped = makeItem({
+    name: "Test Capped Product",
+    kind: "finished",
+    sizeMilli: 1000,
+    price: 10000,
+    floor: 7000,
+    ceiling: 12000,
+    openingUnits: 10,
+  });
+
+  assert.throws(
+    () =>
+      recordSale({
+        clientUuid: uuid(),
+        userId: STAFF,
+        tier: "retail",
+        lines: [{ itemId: capped, units: 1, unitPriceCents: 20000 }],
+        tenders: [{ method: "cash", amountCents: 20000 }],
+      }),
+    (e: unknown) => e instanceof SaleError && e.code === "above_ceiling",
+    "overcharging still needs the owner",
+  );
+
+  setDiscountNeedsPin(true, OWNER);
+});
