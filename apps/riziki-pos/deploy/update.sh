@@ -25,9 +25,30 @@ git fetch origin "$BRANCH"
 # here, and a stray edit must not be able to block a deploy. Say what is being
 # thrown away, then throw it away. (`data/` — the shop's database — is
 # gitignored, so it is never touched by any of this.)
-if [ -n "$(git status --porcelain)" ]; then
-  echo "==> Discarding local edits on the server:"
-  git status --short | sed 's/^/    /'
+#
+# TRACKED AND UNTRACKED ARE NOT THE SAME THING, AND SAYING SO MATTERS HERE.
+#
+# `git reset --hard` throws away changes to files git is TRACKING. It does not
+# touch untracked ones, and nothing here runs `git clean`. That distinction is
+# not academic on this box: other projects live as untracked directories
+# inside this very checkout — apps/smpcredits and apps/smpcredits-staging are
+# another client's whole application — and a deploy that swept those away
+# would be the worst thing this script could possibly do.
+#
+# It used to print both lists under "Discarding local edits", which named
+# files it was NOT discarding and invited somebody reading the log to go and
+# finish the job by hand. They are now listed apart, and the untracked ones
+# are labelled as left alone.
+changed="$(git status --porcelain --untracked-files=no)"
+untracked="$(git ls-files --others --exclude-standard --directory)"
+
+if [ -n "$changed" ]; then
+  echo "==> Discarding local edits to tracked files:"
+  printf '%s\n' "$changed" | sed 's/^/    /'
+fi
+if [ -n "$untracked" ]; then
+  echo "==> Leaving these alone (not in git, not touched by this deploy):"
+  printf '%s\n' "$untracked" | sed 's/^/    /'
 fi
 
 git checkout "$BRANCH"
