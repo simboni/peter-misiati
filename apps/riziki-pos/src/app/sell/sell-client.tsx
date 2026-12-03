@@ -3915,7 +3915,28 @@ function SizePicker({
             reason the field is nullable rather than a number.
           */
           const left = b.filled === null ? null : b.filled - countOf(b.id);
-          const none = left !== null && left <= 0;
+          /*
+            A JERRICAN CAN BE FETCHED FROM NEXT DOOR, EXACTLY AS LOOSE WEIGHT CAN.
+
+            Selling past zero has worked since borrowing was added, and the
+            server allows it for a bundle on the same terms as anything else —
+            `allowanceOf` divided by the size, in whole containers, because
+            half a borrowed jerrican is not a thing anybody carries. But this
+            chip disabled itself the moment nothing was standing filled, so
+            the counter could never ask the question. The permission existed
+            and the button did not, which the shop reported as borrowing
+            working only on things that are not sold as a bundle.
+
+            `oversellMilli` is already on the item — the shop's rule and the
+            item's own allowance, reconciled by the server, with null meaning
+            no limit was named. The same arithmetic the server does, so the
+            chip is enabled exactly when the sale would be accepted.
+          */
+          const fetchable =
+            item.oversellMilli === null
+              ? Number.POSITIVE_INFINITY
+              : Math.floor(Math.max(0, item.oversellMilli ?? 0) / Math.max(1, b.sizeMilli));
+          const none = left !== null && left <= 0 && fetchable <= 0;
           return (
             <SizeChip
               key={b.id}
@@ -3924,9 +3945,11 @@ function SizePicker({
               per={
                 left === null
                   ? `${formatKes(rate)}/${item.unit}`
-                  : none
-                    ? "none filled"
-                    : `${left} filled`
+                  : left > 0
+                    ? `${left} filled`
+                    : none
+                      ? "none filled"
+                      : "none filled — fetch one"
               }
               count={countOf(b.id)}
               disabled={none}

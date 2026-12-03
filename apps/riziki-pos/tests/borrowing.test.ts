@@ -197,3 +197,94 @@ test("a limit on the general rule is enforced, and an item's own allowance beats
   // Put it back the way the shop runs.
   setOversellPolicy({ all: true, capMilli: 0 }, OWNER);
 });
+
+test("a bundle of a packed product can be fetched from next door too", () => {
+  /*
+    REPORTED BY THE SHOP: "a 20 kg bundle of Ufacid, if it is depleted and we
+    have to borrow from another store, there is no way to sell it through the
+    system" — and borrowing was working, but only on things not sold as a
+    bundle.
+
+    The server was never the problem: it divides the allowance by the size and
+    sells whole borrowed containers. The till's size chip disabled itself the
+    moment nothing was standing filled, so the question could not be asked.
+    This test holds the server half, so the chip and the sale cannot drift
+    apart: it must ACCEPT a bundle with nothing filled and nothing on the
+    shelf, and the shortfall must land in the ledger as a negative, which is
+    the debt to the shop next door and settles itself on the next delivery.
+  */
+  setOversellPolicy({ all: true, capMilli: 0 }, OWNER);
+
+  const acid = createProduct({
+    name: "Ufacid Borrowed Bundle",
+    unit: "kg",
+    containerValue: 20,
+    containerLabel: "jerrican",
+    price: 400,
+    floor: 0,
+    ceiling: 0,
+    aliases: "",
+    byUserId: OWNER,
+  });
+  run(`UPDATE items SET packed = 1 WHERE id = ?`, acid);
+  run(`INSERT INTO bundles (item_id, size_milli, price_cents) VALUES (?, 20000, 760000)`, acid);
+  const bundle = get<{ id: number }>(`SELECT id FROM bundles WHERE item_id = ?`, acid)!.id;
+
+  // Nothing on the shelf and nothing poured: the exact situation reported.
+  assert.equal(stockOf(acid), 0, "the shelf is empty");
+
+  const sale = recordSale({
+    clientUuid: "borrowed-bundle-1",
+    userId: OWNER,
+    tier: "retail",
+    lines: [{ itemId: acid, bundleId: bundle, units: 1, unitPriceCents: 760000 }],
+    tenders: [{ method: "cash", amountCents: 760000 }],
+  });
+  assert.ok(sale.saleId > 0, "the sale went through rather than being refused");
+
+  assert.equal(stockOf(acid), -20_000, "and the shop is twenty kilos short, on the record");
+
+  // The whole point of modelling it as a negative: a delivery settles it with
+  // nobody reconciling anything.
+  run(
+    `INSERT INTO stock_movements (item_id, delta_milli, reason, user_id) VALUES (?, 200000, 'purchase', ?)`,
+    acid,
+    OWNER,
+  );
+  assert.equal(stockOf(acid), 180_000, "the refill pays back what was borrowed");
+});
+
+test("and it is still refused when the shop has not allowed borrowing", () => {
+  // The permission must still mean something. With the rule off and no
+  // allowance of its own, a bundle with nothing filled is a refusal.
+  setOversellPolicy({ all: false, capMilli: 0 }, OWNER);
+
+  const strict = createProduct({
+    name: "Strict Bundle Product",
+    unit: "kg",
+    containerValue: 20,
+    containerLabel: "jerrican",
+    price: 400,
+    floor: 0,
+    ceiling: 0,
+    aliases: "",
+    byUserId: OWNER,
+  });
+  run(`UPDATE items SET packed = 1 WHERE id = ?`, strict);
+  run(`INSERT INTO bundles (item_id, size_milli, price_cents) VALUES (?, 20000, 760000)`, strict);
+  const b = get<{ id: number }>(`SELECT id FROM bundles WHERE item_id = ?`, strict)!.id;
+
+  assert.throws(
+    () =>
+      recordSale({
+        clientUuid: "strict-bundle-1",
+        userId: OWNER,
+        tier: "retail",
+        lines: [{ itemId: strict, bundleId: b, units: 1, unitPriceCents: 760000 }],
+        tenders: [{ method: "cash", amountCents: 760000 }],
+      }),
+    SaleError,
+  );
+
+  setOversellPolicy({ all: true, capMilli: 0 }, OWNER);
+});
