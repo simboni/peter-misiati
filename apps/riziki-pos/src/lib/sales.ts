@@ -404,9 +404,23 @@ export function recordSale(input: RecordSaleInput): RecordSaleResult {
         refType: "sale",
         refId: saleId,
         userId: input.userId,
+        /*
+          SAY HOW MANY, AND HOW BIG EACH ONE WAS.
+
+          Several units on one receipt come off as ONE movement: two 23 kg
+          jerricans is a single row reading 46 kg. That is right — the ledger
+          records what left the store, not how many times the button was
+          pressed — but it was read as one jerrican, and reported as the
+          system capturing two orders and only deducting one.
+
+          It said "2 × jerrican", which does not say how big a jerrican is,
+          so the row could not be checked against the receipt without doing
+          the division. It now says "2 × 23 kg jerrican", and the 46 kg
+          beside it is visibly two of them.
+        */
         note: l.rateCents
           ? formatQty(l.qtyMilli, l.item.canonical_unit)
-          : `${l.units} × ${l.item.unit_label}`,
+          : `${l.units} × ${formatQty(Math.round(l.qtyMilli / Math.max(1, l.units)), l.item.canonical_unit)} ${l.item.unit_label}`,
       });
 
       /*

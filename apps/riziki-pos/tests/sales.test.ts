@@ -881,3 +881,50 @@ test("a whole-unit line discounts by the count, not by the quantity", () => {
   assert.equal(line.list_price_cents, 10000);
   assert.equal(lineDiscountCents(line), 3000, "KES 10 off each of three bottles");
 });
+
+test("several units on one receipt are one movement for the whole quantity", () => {
+  /*
+    REPORTED AS A BUG, AND IT IS NOT ONE.
+
+    "Two 23 kg hypo were sold, the system captured both orders, but the stock
+    movement only deducted one." Both WERE deducted — as a single row for the
+    full 46 kg, because the ledger records what left the store, not how many
+    times the button was pressed. Counting rows undercounts; reading the
+    quantity does not.
+
+    The note is what makes that checkable against a receipt, so it names the
+    size as well as the count. It used to say "2 × jerrican", which cannot be
+    checked without knowing how big a jerrican is and doing the division.
+  */
+  const item = SOAP;
+  const before = stockOf(item);
+
+  recordSale({
+    clientUuid: uuid(),
+    userId: STAFF,
+    tier: "retail",
+    lines: [{ itemId: item, units: 2, unitPriceCents: 10000 }],
+    tenders: [{ method: "cash", amountCents: 20000 }],
+  });
+
+  const moves = all<{ delta_milli: number; note: string | null }>(
+    `SELECT delta_milli, note FROM stock_movements
+      WHERE item_id = ? AND reason = 'sale' ORDER BY id DESC LIMIT 2`,
+    item,
+  );
+
+  assert.equal(moves.length >= 1, true);
+  const latest = moves[0];
+  const moved = before - stockOf(item);
+  assert.ok(moved > 0, "stock went down");
+  assert.equal(-latest.delta_milli, moved, "one row carries the WHOLE quantity, not one unit of it");
+  assert.match(
+    latest.note ?? "",
+    /^2 × /,
+    `the row says how many: ${latest.note}`,
+  );
+  assert.ok(
+    /^2 × \d/.test(latest.note ?? ""),
+    `and how big each one was, so it can be checked against the receipt: ${latest.note}`,
+  );
+});

@@ -94,6 +94,57 @@ for (const it of items) {
   }
   if (!moves.length) console.log("  (nothing has ever been recorded against this product)");
 
+  head(`3b. EVERY SALE OF #${it.id} IN THE LAST 7 DAYS, AGAINST WHAT MOVED`);
+  /*
+    "Two were sold, only one came off the stock."
+
+    Several units of the same thing on ONE receipt come off as ONE movement:
+    two 23 kg jerricans is a single row reading 46 kg, noted "2 x jerrican",
+    not two rows. Counting rows therefore undercounts, and that is the first
+    thing to rule out. A sale that was voided is the second: it is still in
+    the sales list, marked Voided, and its stock has been handed back.
+
+    So this lays them side by side. WANTED is what the sale says left the
+    shop; MOVED is what the ledger actually took off. They must agree, and
+    the line says so in plain words rather than leaving it to arithmetic.
+  */
+  // Every string is bound, not written inline: SQLite reads a double-quoted
+  // word as a COLUMN name, and this whole script lives inside single quotes
+  // in the shell, so there are no single quotes available to spend on SQL.
+  const sales = q(
+    `SELECT s.id AS sale, s.at, s.status, sl.units, sl.qty_milli AS want,
+            COALESCE((SELECT SUM(-m.delta_milli) FROM stock_movements m
+                       WHERE m.ref_type = ? AND m.ref_id = s.id
+                         AND m.item_id = sl.item_id AND m.reason = ?), 0) AS moved,
+            COALESCE((SELECT SUM(m.delta_milli) FROM stock_movements m
+                       WHERE m.ref_type = ? AND m.ref_id = s.id
+                         AND m.item_id = sl.item_id AND m.reason = ?), 0) AS back
+       FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id
+      WHERE sl.item_id = ?
+        AND date(s.at, ?) >= date(?, ?, ?)
+      ORDER BY s.at DESC LIMIT 40`,
+    "sale", "sale", "sale", "sale_void", it.id, "+3 hours", "now", "+3 hours", "-7 days",
+  );
+  if (!sales.length) console.log("  (nothing sold in the last seven days)");
+  let mismatch = 0;
+  for (const r of sales) {
+    const ok = r.moved === r.want;
+    if (!ok) mismatch++;
+    const voided = r.status === "voided";
+    console.log(
+      `  ${String(r.at).slice(0, 16)}  sale#${String(r.sale).padEnd(6)} ` +
+      `sold ${String(r.units).padStart(3)} ×   wanted ${U(r.want, it.unit).padStart(10)}  ` +
+      `moved ${U(r.moved, it.unit).padStart(10)}  ${ok ? "ok" : "!! DOES NOT AGREE"}` +
+      `${voided ? "   VOIDED, " + U(r.back, it.unit) + " handed back" : ""}`,
+    );
+  }
+  if (sales.length && !mismatch) {
+    console.log("");
+    console.log("  Every sale moved exactly what it said it did. If the count still");
+    console.log("  looks short, it is ROWS being counted rather than quantity: look");
+    console.log("  at the 'x' column above — two on one receipt is one row.");
+  }
+
   head(`4. WHAT IS IN CONTAINERS, FOR #${it.id}`);
   // Packing is a BREAKDOWN of the same quantity, never extra stock. If the
   // shop counted jerricans and the screen showed weight, that is not a loss.
