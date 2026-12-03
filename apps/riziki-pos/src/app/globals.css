@@ -115,3 +115,19 @@ body {
     background: #fff;
   }
 }
+
+/*
+  The sweep on the loading bar.
+
+  Travels the full width and back rather than filling up, because nothing on
+  the client knows how far through the server is and a bar that pretends to
+  is a bar the counter stops believing. See src/app/loading.tsx.
+*/
+@keyframes loading-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}

@@ -1,11 +1,38 @@
 "use client";
 
 import Link from "next/link";
+import { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 // The link table and the who-may-see rule live in a plain module so a test can
 // hold them — see `src/lib/menu.ts`.
 import { MORE_GROUPS, allowed } from "@/lib/menu";
+
+/**
+ * THE TAP THAT SHOWS IT LANDED.
+ *
+ * The bottom bar lives in the layout, so it does NOT re-render while a screen
+ * is being fetched — the tab the attendant just pressed looks identical to
+ * the four they did not. `loading.tsx` answers for the content area, but the
+ * thumb is down here, and on a slow evening the gap between pressing a tab
+ * and anything at all moving is where a second tap comes from.
+ *
+ * `useLinkStatus` has to be used inside the Link it reports on, so it is its
+ * own component. Always rendered at a fixed size and toggled by opacity: an
+ * indicator that appears from nothing shifts the row it sits in, and a
+ * navigation bar that jumps under a thumb is worse than one that waits.
+ */
+function TapDot() {
+  const { pending } = useLinkStatus();
+  return (
+    <span
+      aria-hidden
+      className={`pointer-events-none absolute inset-x-0 -bottom-0.5 mx-auto h-[3px] w-6 rounded-full bg-brand transition-opacity duration-150 ${
+        pending ? "animate-pulse opacity-100" : "opacity-0"
+      }`}
+    />
+  );
+}
 
 /**
  * Navigation, one client component, three renderings by breakpoint:
@@ -106,10 +133,11 @@ export function BottomNav({ isOwner, granted = [] }: NavAccess) {
               key={t.href}
               href={t.href}
               aria-current={active ? "page" : undefined}
-              className={`flex min-h-[52px] min-w-0 flex-col items-center gap-0.5 pt-2 pb-2 text-[10px] font-semibold transition-colors ${
+              className={`relative flex min-h-[52px] min-w-0 flex-col items-center gap-0.5 pt-2 pb-2 text-[10px] font-semibold transition-colors ${
                 active ? "text-brand-deep" : "text-muted"
               }`}
             >
+              <TapDot />
               <span
                 className={
                   active ? "rounded-full bg-brand px-3.5 py-1 text-white shadow-sm" : "rounded-full px-3.5 py-1"
