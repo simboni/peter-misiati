@@ -1,9 +1,20 @@
 /**
  * A few bytes that say whether anything chargeable has moved.
  *
- * Lives in lib rather than beside the route because the layout stamps every
- * page with it, the route serves it, and a test has to be able to call it
- * without Next's request machinery coming along.
+ * NOTHING CALLS THIS TODAY, AND IT IS KEPT ON PURPOSE.
+ *
+ * It was served from /api/money-version so the service worker could ask,
+ * before each money screen, whether anything chargeable had moved — and show
+ * the saved copy at once when nothing had. The idea is right; the placement
+ * was wrong. This server has one thread and a synchronous database, so that
+ * pre-flight made every money screen two requests instead of one and doubled
+ * the queue at the busiest hour. The shop reported the system hanging and it
+ * was reverted.
+ *
+ * The function survives, with its tests, because the next attempt needs it:
+ * the stamp belongs INSIDE the page the counter already asked for, compared
+ * on the following navigation, costing no request at all. Deleting it would
+ * only mean writing it again.
  *
  * THE VERSION IS A CHECKSUM, NOT A CLOCK. Counting the rows and summing the
  * money columns changes whenever any price or cost does, costs one scan of

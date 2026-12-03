@@ -81,19 +81,27 @@ export function db(): DatabaseSync {
   conn.exec("PRAGMA journal_mode = WAL");
   conn.exec("PRAGMA foreign_keys = ON");
   /*
-    Wait for a busy writer instead of refusing at once.
+    NO busy_timeout, AND THAT IS DELIBERATE. IT WAS TRIED AND REVERTED.
 
-    WAL lets readers run while a write is in progress, but two WRITERS still
-    take turns, and SQLite's default patience is zero: the second one fails
-    immediately with SQLITE_BUSY. At the counter that is not a slow sale, it
-    is a refused one — and the moment it becomes likely is the moment two
-    devices are selling at once and the offline outbox is draining behind
-    them, which is peak hour, which is exactly when nobody can afford it.
+    It was set to five seconds so that a second writer would wait its turn
+    rather than be refused outright — at the counter, SQLITE_BUSY is not a
+    slow sale, it is a refused one. That reasoning is sound and the remedy
+    was wrong, because of what this driver is.
 
-    Five seconds is far longer than any write here takes; it is a ceiling for
-    a pile-up, not a delay anybody will meet in normal trade.
+    node:sqlite is SYNCHRONOUS and this server has one thread. SQLite's busy
+    handler does not yield: it sleeps in C and retries. So a busy_timeout is
+    not "this query waits" — it is "the entire process stops answering",
+    every screen, every device, for as long as the timeout allows. One
+    contended write would freeze the shop for five seconds.
+
+    Refusing instantly is bad in a way somebody sees and retries. Freezing
+    everything is bad in a way that looks like the system hanging, which is
+    exactly what was reported. Zero is what the shop traded on for months.
+
+    The real fix for a refused sale is to stop two writes colliding, or to
+    retry one in the application where the loop can keep turning — not to
+    hold the only thread the shop has.
   */
-  conn.exec("PRAGMA busy_timeout = 5000");
 
   const schema = readFileSync(join(process.cwd(), "src", "lib", "schema.sql"), "utf8");
   conn.exec(schema);

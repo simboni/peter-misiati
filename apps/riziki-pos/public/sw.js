@@ -52,7 +52,7 @@
  * shop has reported these figures not moving. The cost is that the offline
  * pages re-warm on the next few loads, which is a minute of being online.
  */
-const VERSION = "riziki-v3";
+const VERSION = "riziki-v4";
 const SHELL_CACHE = `shell-${VERSION}`;
 const ASSET_CACHE = `assets-${VERSION}`;
 
@@ -122,41 +122,30 @@ const SLOW_NETWORK_MS = 2500;
  * customers, past sales — keep the fast cached copy, because being a few
  * minutes old there costs nothing and having them offline is the point.
  */
-const MUST_BE_FRESH = [
-  "/sell", // the till: what the customer is charged
-  "/items", // Products & prices: where a price is changed in the first place
-  "/formulas", // Recipes: ingredient costs and the sizes they sell in
-  "/mix", // the mixing board: values a batch at today's costs, into the ledger
-  "/prices", // price history: the record of what moved and when
-  "/landed", // landed cost: what a delivery really cost once carriage is in
-  "/check", // worth checking: every finding on it is a figure
-];
+// Kept empty: see the note in networkFirst. Nothing is held back for a
+// freshness check any more, because the check cost more than it saved.
+const MUST_BE_FRESH = [];
 /** And when we hold nothing, so waiting is the only option worth taking. */
 const NO_FALLBACK_MS = 12000;
 
-/**
- * How long to spend ASKING whether the saved copy is still right.
- *
- * WAITING WAS THE WRONG INSTRUMENT, AND THIS IS WHAT REPLACES IT.
- *
- * Making the money screens wait for the network was correct and unusable: it
- * spent up to twelve seconds on every single screen load, all day, to guard
- * against a price change that happens a few times a week. The shop reported
- * it as the screens lagging in the evenings, which is precisely when the line
- * into town is at its worst — the fix was costing most exactly when it could
- * least be afforded.
- *
- * The question was never "is this copy old?" but "has anything I would charge
- * for changed since it was saved?", and that answer is a few bytes rather
- * than a whole rendered page. Each page carries the stamp it was built with;
- * /api/money-version returns today's. Equal means the saved screen is
- * provably right and goes up at once, with no wait at all.
- *
- * Short, because this is meant to be the fast path. If the check cannot be
- * had in this time the worker falls back to the ordinary trade rather than
- * adding its own delay to the one it was trying to avoid.
- */
-const VERSION_CHECK_MS = 1200;
+/*
+  THIS IS WHERE A FRESHNESS CHECK USED TO LIVE, AND WHY IT DOES NOT NOW.
+
+  The money screens were first made to WAIT for the network rather than ever
+  show a saved copy. That was correct and unusable: twelve seconds on every
+  load, all day, against a price change that happens a few times a week —
+  reported as the screens lagging in the evenings.
+
+  It was replaced by asking /api/money-version whether anything chargeable
+  had moved, and serving the saved screen outright when nothing had. Better
+  reasoning, still the wrong place: this server has one thread and a
+  synchronous database, so every money screen became two requests instead of
+  one and the queue doubled. Reported as the system hanging.
+
+  Both attempts made the counter wait in order to keep a price exact. The
+  next one must not spend a request at all: the stamp belongs inside the page
+  the counter already asked for, read back on the following navigation.
+*/
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -311,32 +300,27 @@ async function networkFirst(request, url) {
   if (!self.navigator.onLine && cached) return cached;
 
   /*
-    How long to wait before giving up and serving the saved copy.
+    ONE REQUEST PER NAVIGATION, AND A SAVED COPY AFTER 2.5 SECONDS.
 
-    A cached screen normally buys the short budget: 2.5 seconds, then show
-    what we have. A money screen first tries to earn the saved copy outright
-    — see VERSION_CHECK_MS — and only falls back to waiting when it cannot.
+    This asked /api/money-version first and served the saved screen outright
+    when the stamp matched. It is a good idea and it was the wrong place for
+    it: the server has ONE thread and a synchronous database, so every money
+    screen became two requests instead of one, and the thing that was meant
+    to spare the counter a wait doubled the queue it was waiting in. The
+    shop reported the system hanging.
+
+    The budget is the plain one again: show the saved copy after 2.5 seconds
+    rather than keep somebody looking at nothing. Prices can therefore be up
+    to one navigation stale on a slow link — the fault this was trying to
+    close — and that is the lesser of the two, because a till that is a
+    moment behind still sells and a till that will not paint does not.
+
+    The honest fix is to stop the page needing a second request at all: the
+    stamp belongs IN the page the counter already asked for, compared on the
+    next navigation, costing nothing extra. That is a change to make calmly,
+    not into a shop that is already struggling.
   */
-  const fresh = MUST_BE_FRESH.some(
-    (path) => url.pathname === path || url.pathname.startsWith(`${path}/`),
-  );
-
-  let budget = cached ? SLOW_NETWORK_MS : NO_FALLBACK_MS;
-
-  if (fresh && cached) {
-    const [was, now] = await Promise.all([stampOf(cached), currentStamp()]);
-    if (was && now && was === now) {
-      // Nothing chargeable has moved since this was saved. It is not a stale
-      // copy being tolerated — it is the current answer, and it is already
-      // here. Freshen it behind the screen so the next load is warm too.
-      revalidate(request, key);
-      return cached;
-    }
-    // Known to differ: the saved copy IS wrong, so waiting is worth it. If
-    // either stamp could not be read we learned nothing, and adding a long
-    // wait on top of a failed check is how this went wrong the first time.
-    budget = was && now ? NO_FALLBACK_MS : SLOW_NETWORK_MS;
-  }
+  const budget = cached ? SLOW_NETWORK_MS : NO_FALLBACK_MS;
 
   try {
     const response = await fetchWithTimeout(request, budget);
@@ -367,31 +351,7 @@ async function networkFirst(request, url) {
 }
 
 /** Best-effort refresh of a copy just served stale. Never throws. */
-/** The money stamp a saved page was built with, or null if it has none. */
-async function stampOf(cached) {
-  try {
-    const text = await cached.clone().text();
-    const m = text.match(/name="money-version"\s+content="([^"]*)"/);
-    return m && m[1] ? m[1] : null;
-  } catch {
-    return null;
-  }
-}
 
-/** Today's stamp, in a few bytes. Null on anything at all going wrong. */
-async function currentStamp() {
-  try {
-    const r = await fetchWithTimeout(
-      new Request("/api/money-version", { credentials: "same-origin" }),
-      VERSION_CHECK_MS,
-    );
-    if (!r || !r.ok) return null;
-    const text = (await r.text()).trim();
-    return text || null;
-  } catch {
-    return null;
-  }
-}
 
 function revalidate(request, key) {
   fetch(request)
