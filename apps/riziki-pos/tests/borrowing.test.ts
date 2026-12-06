@@ -288,3 +288,70 @@ test("and it is still refused when the shop has not allowed borrowing", () => {
 
   setOversellPolicy({ all: true, capMilli: 0 }, OWNER);
 });
+
+test("a container bigger than the allowance says so, instead of blaming the shelf", () => {
+  /*
+    REPORTED BY THE SHOP: borrowing works for one product and not for Ungerol.
+
+    The allowance is a weight and a bundle is a whole container, so what can
+    be fetched is floor(allowance / size). A 50 kg allowance against a 170 kg
+    drum is floor(0.29) = ZERO — that drum can never be fetched while the
+    shop's limit is under 170 kg, while 20 kg containers divide cleanly and
+    nobody notices anything wrong.
+
+    Refusing is arguably right: one drum would put the shop 170 kg past zero
+    and the owner said 50. What was NOT right is that the message talked
+    about how many were standing filled, so the counter had no way to learn
+    that the thing in the way was a number in Settings.
+  */
+  setOversellPolicy({ all: true, capMilli: 50_000 }, OWNER);
+
+  const drum = createProduct({
+    name: "Oversize Drum Product",
+    unit: "kg",
+    containerValue: 170,
+    containerLabel: "drum",
+    price: 400,
+    floor: 0,
+    ceiling: 0,
+    aliases: "",
+    byUserId: OWNER,
+  });
+  run(`UPDATE items SET packed = 1 WHERE id = ?`, drum);
+  run(`INSERT INTO bundles (item_id, size_milli, price_cents) VALUES (?, 170000, 6800000)`, drum);
+  const bundle = get<{ id: number }>(`SELECT id FROM bundles WHERE item_id = ?`, drum)!.id;
+
+  let message = "";
+  assert.throws(
+    () =>
+      recordSale({
+        clientUuid: "oversize-drum-1",
+        userId: OWNER,
+        tier: "retail",
+        lines: [{ itemId: drum, bundleId: bundle, units: 1, unitPriceCents: 6800000 }],
+        tenders: [{ method: "cash", amountCents: 6800000 }],
+      }),
+    (e: unknown) => {
+      message = e instanceof SaleError ? e.message : String(e);
+      return e instanceof SaleError;
+    },
+  );
+
+  assert.match(message, /only allows 50 kg past zero/, `names the real limit: ${message}`);
+  assert.match(message, /less than one of them/, "and says why that stops a whole container");
+  assert.match(message, /Users & settings/, "and where to change it");
+
+  // Raise it above one container and the same sale goes through.
+  setOversellPolicy({ all: true, capMilli: 200_000 }, OWNER);
+  const sale = recordSale({
+    clientUuid: "oversize-drum-2",
+    userId: OWNER,
+    tier: "retail",
+    lines: [{ itemId: drum, bundleId: bundle, units: 1, unitPriceCents: 6800000 }],
+    tenders: [{ method: "cash", amountCents: 6800000 }],
+  });
+  assert.ok(sale.saleId > 0, "with room for one drum, it sells");
+  assert.equal(stockOf(drum), -170_000, "and the debt is on the ledger in kilogrammes");
+
+  setOversellPolicy({ all: true, capMilli: 0 }, OWNER);
+});

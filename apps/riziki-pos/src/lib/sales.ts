@@ -749,15 +749,36 @@ function resolveLines(input: RecordSaleInput): ResolvedLine[] {
           weight, so it buys whole containers of this size and no fraction of
           one — half a borrowed jerrican is not a thing anybody carries.
         */
-        const borrowable =
-          bundle.sizeMilli > 0 ? Math.floor(allowanceOf(item, policy) / bundle.sizeMilli) : 0;
+        const allowance = allowanceOf(item, policy);
+        const borrowable = bundle.sizeMilli > 0 ? Math.floor(allowance / bundle.sizeMilli) : 0;
         if (wantUnits > filled + borrowable) {
+          /*
+            SAY WHICH LIMIT IT IS, BECAUSE THEY LOOK THE SAME AND ARE NOT.
+
+            Whole containers only means a limit SMALLER than one container
+            buys none of it: a 50 kg allowance against a 170 kg drum is
+            floor(0.29) = 0, so that drum can never be fetched while the
+            shop's limit is under 170. Twenty-kilogramme containers divide
+            fine and nobody notices; the big drum simply refuses.
+
+            The shop reported exactly that — borrowing working for one
+            product and not for Ungerol — and the message was no help,
+            because it talked about how many were standing filled when the
+            thing in the way was the allowance. The two now read differently:
+            one says fill more, the other says raise the limit.
+          */
+          const blockedByAllowance = borrowable === 0 && allowance > 0 && allowance < bundle.sizeMilli;
           throw new SaleError(
             "not_enough_stock",
-            `There ${filled === 1 ? "is" : "are"} ${filled} × ` +
-              `${formatQty(bundle.sizeMilli, item.canonical_unit)} of ${item.name} filled` +
-              (borrowable > 0 ? `, and room to fetch ${borrowable} more` : "") +
-              `, and this sale asks for ${wantUnits}. Fill more from the drum, or sell it loose.`,
+            blockedByAllowance
+              ? `${item.name} has none of the ${formatQty(bundle.sizeMilli, item.canonical_unit)} ` +
+                `standing filled, and the shop only allows ${formatQty(allowance, item.canonical_unit)} ` +
+                `past zero — less than one of them. Raise the limit under Users & settings, ` +
+                `or fill one from the drum, or sell it loose.`
+              : `There ${filled === 1 ? "is" : "are"} ${filled} × ` +
+                `${formatQty(bundle.sizeMilli, item.canonical_unit)} of ${item.name} filled` +
+                (borrowable > 0 ? `, and room to fetch ${borrowable} more` : "") +
+                `, and this sale asks for ${wantUnits}. Fill more from the drum, or sell it loose.`,
           );
         }
         claimedFilled.set(bundle.id, wantUnits);
