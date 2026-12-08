@@ -169,6 +169,30 @@ export default async function InvoicePage(props: {
         </div>
       ) : null}
 
+      {/*
+        WHERE SOMEBODY CAN ACTUALLY FIND IT.
+
+        This sat at the foot of the page on the reasoning that most people
+        open an invoice to print it or to take money, so correcting a detail
+        should not be in the way. True, and it was put below the document,
+        the delivery note, the WhatsApp share and a paragraph of text — five
+        screens down on a phone. The shop said it could not see where to
+        edit, which is the only review that counts.
+
+        It is a quiet line, not a form, so it is still out of the way. It is
+        just out of the way where the eye already is: with the other things
+        you can do to this invoice, before the document rather than after it.
+      */}
+      <div className="no-print mx-auto mb-3 max-w-[148mm]">
+        <CorrectInvoiceForm
+          saleId={sale.id}
+          customerId={sale.customer_id ?? null}
+          note={sale.note ?? ""}
+          customers={listCustomers().map((c) => ({ id: c.id, name: c.name }))}
+          history={invoiceEdits(sale.id)}
+        />
+      </div>
+
       <div className="sheet mx-auto rounded-2xl border border-line bg-white p-5 text-[13px] leading-relaxed">
         {/* ---------------------------------------------------------- header */}
         <div className="border-b border-line pb-3">
@@ -439,22 +463,6 @@ export default async function InvoicePage(props: {
           behind a hamburger, making it two taps to undo one. The wholesale link
           is already at the top of the page for those bills, so it is not
           repeated here. */}
-      {/*
-        Correcting the document, under it rather than above it.
-
-        The errand most people are on is printing or taking money; correcting
-        a detail is the rare one, so it is a line to press rather than a form
-        in the way. It replaces the shop's habit of voiding a good sale and
-        typing it again — the ledger carries one cancelled at 09:42 for the
-        reason "TO NAME IT".
-      */}
-      <CorrectInvoiceForm
-        saleId={sale.id}
-        customerId={sale.customer_id ?? null}
-        note={sale.note ?? ""}
-        customers={listCustomers().map((c) => ({ id: c.id, name: c.name }))}
-        history={invoiceEdits(sale.id)}
-      />
 
       <div className="no-print mt-4 flex flex-wrap items-center gap-x-4 text-sm font-bold text-brand [&>a]:inline-flex [&>a]:min-h-11 [&>a]:items-center sm:[&>a]:min-h-9">
         {sale.tier !== "wholesale" ? <Link href="/customers">All debtors</Link> : null}

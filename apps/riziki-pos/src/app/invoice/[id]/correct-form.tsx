@@ -43,13 +43,22 @@ export function CorrectInvoiceForm({
   const [state, action, pending] = useActionState(correctInvoiceAction, EMPTY);
 
   return (
-    <div className="no-print mt-4">
+    <div className="no-print">
+      {/*
+        Reads as a thing you can press, because the first version was a bare
+        line of text at the foot of the page and the shop could not find it.
+        Full width and outlined: unmistakable at a glance, still quiet enough
+        that nobody opening the invoice to print it feels pushed towards it.
+      */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="text-sm font-bold text-brand-dark"
+        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-bold text-brand-dark transition-colors hover:bg-wash"
       >
+        <svg viewBox="0 0 24 24" aria-hidden className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
         {open ? "Close" : "Correct this invoice"}
         {history.length ? ` · ${history.length} correction${history.length === 1 ? "" : "s"}` : ""}
       </button>
