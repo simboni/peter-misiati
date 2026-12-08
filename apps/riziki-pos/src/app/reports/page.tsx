@@ -917,6 +917,20 @@ export default async function ReportsPage(props: {
               />
             </tbody>
           </TableWrap>
+          {/*
+            Sales above are net of anything that came back, so on a week with
+            a return the figure is lower than the sales list adds up to. Say
+            so, or the next question is whether the report is broken.
+          */}
+          {d.summary.returnedCents > 0 ? (
+            <p className="mt-1.5 text-xs text-muted">
+              {formatKes(d.summary.returnedCents)} of goods came back in this period and has been
+              taken out of the sales above.{" "}
+              {d.summary.returnedCostCents > 0
+                ? `${formatKes(d.summary.returnedCostCents)} of it went back on the shelf, so its cost came out too.`
+                : "None of it was fit to sell again, so the shop carries the whole cost."}
+            </p>
+          ) : null}
           {d.summary.uncostedSalesCents > 0 || d.summary.estimatedCostCents > 0 ? (
             <p className="mt-1.5 text-xs text-muted">
               {d.summary.uncostedSalesCents > 0 ? (

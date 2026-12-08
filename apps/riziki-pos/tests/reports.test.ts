@@ -1001,3 +1001,224 @@ describe("profit, one line per day", () => {
     run(`DELETE FROM settings WHERE key = 'books_start'`);
   });
 });
+
+/**
+ * A refund is money leaving the drawer.
+ *
+ * The till was already told that goods can come back; the evening count was
+ * not. Until this, an attendant who handed back KES 3,800 in cash was asked
+ * at close to explain a KES 3,800 shortage the system itself had created —
+ * the fastest possible way to teach a shop that the day close lies.
+ */
+describe("returns reach the evening count", () => {
+  const DAY = "2026-10-14";
+  let cashSale = 0;
+  let creditSale = 0;
+
+  before(() => {
+    // 14 Oct 2026, 11:00 EAT.
+    cashSale = sale({
+      uuid: "ref-cash",
+      atUtc: "2026-10-14 08:00:00",
+      itemId: 1,
+      name: "Ungerol — 20 kg",
+      units: 2,
+      unitPriceCents: 100000,
+      lineCostCents: 152000,
+      cash: 200000,
+    });
+    creditSale = sale({
+      uuid: "ref-credit",
+      atUtc: "2026-10-14 08:30:00",
+      itemId: 1,
+      name: "Ungerol — 20 kg",
+      units: 2,
+      unitPriceCents: 100000,
+      lineCostCents: 152000,
+      cash: 50000,
+    });
+  });
+
+  test("before anything comes back, the drawer expects every shilling taken", () => {
+    const d = dayTotals(DAY);
+    assert.equal(d.cashInCents, 250000);
+    assert.equal(d.expectedCashCents, 250000);
+    assert.equal(d.returnedCents, 0);
+    assert.equal(d.creditCents, 150000, "the part-paid sale left KES 1,500 owing");
+  });
+
+  test("cash handed back comes off what the count should find", () => {
+    run(
+      `INSERT INTO returns (sale_id, at, user_id, reason, refund_cents, credit_cents, method)
+       VALUES (?, '2026-10-14 12:00:00', 1, 'wrong grade', 100000, 0, 'cash')`,
+      cashSale,
+    );
+    const d = dayTotals(DAY);
+    assert.equal(d.refundCashCents, 100000);
+    assert.equal(
+      d.expectedCashCents,
+      150000,
+      "KES 2,500 taken less the KES 1,000 handed back",
+    );
+    assert.equal(d.cashInCents, 250000, "what was taken does not change — only what is left");
+    assert.equal(d.returnedCents, 100000);
+  });
+
+  test("an M-Pesa refund nets off the phone money, and leaves the drawer alone", () => {
+    run(
+      `INSERT INTO returns (sale_id, at, user_id, reason, refund_cents, credit_cents, method)
+       VALUES (?, '2026-10-14 13:00:00', 1, 'leaking drum', 30000, 0, 'mpesa')`,
+      cashSale,
+    );
+    const d = dayTotals(DAY);
+    assert.equal(d.refundMpesaCents, 30000);
+    assert.equal(d.mpesaNetCents, d.mpesaCents - 30000);
+    assert.equal(d.expectedCashCents, 150000, "a phone refund takes nothing out of the till");
+  });
+
+  test("a credit moves no money, but does reduce what is owed", () => {
+    const before = dayTotals(DAY);
+    run(
+      `INSERT INTO returns (sale_id, at, user_id, reason, refund_cents, credit_cents, method)
+       VALUES (?, '2026-10-14 14:00:00', 1, 'over-supplied', 0, 40000, NULL)`,
+      creditSale,
+    );
+    const d = dayTotals(DAY);
+    assert.equal(d.expectedCashCents, before.expectedCashCents, "nothing left the drawer");
+    assert.equal(d.mpesaNetCents, before.mpesaNetCents);
+    assert.equal(
+      d.creditCents,
+      before.creditCents - 40000,
+      "the customer owes KES 400 less than before",
+    );
+    assert.equal(d.returnedCents, before.returnedCents + 40000);
+  });
+
+  test("a return on another day does not touch tonight's count", () => {
+    run(
+      `INSERT INTO returns (sale_id, at, user_id, reason, refund_cents, credit_cents, method)
+       VALUES (?, '2026-10-15 09:00:00', 1, 'brought back next morning', 70000, 0, 'cash')`,
+      cashSale,
+    );
+    assert.equal(dayTotals(DAY).expectedCashCents, 150000, "the 14th is settled and stays settled");
+    assert.equal(
+      dayTotals("2026-10-15").refundCashCents,
+      70000,
+      "it comes out of the 15th's drawer, where the money actually left",
+    );
+  });
+});
+
+/**
+ * Profit, when the goods come back.
+ *
+ * The sale stands as written — that is what an append-only ledger is for —
+ * so the return has to be subtracted alongside it. Revenue always comes off.
+ * Cost comes off only when the goods did come back, and that single condition
+ * is what separates a reversed sale from destroyed stock.
+ *
+ * Each case gets its own day and its own sale. Nothing is cleaned up between
+ * them because nothing can be: `returns_no_delete` refuses, which is the
+ * point of it. Tests that need a blank slate ask for a different date.
+ */
+describe("a return takes its profit back out", () => {
+  /** A sale of one drum at 1,000 costing 760, and a return against it. */
+  function soldAndReturned(opts: {
+    day: string;
+    uuid: string;
+    restock: boolean;
+    refundCents?: number;
+  }) {
+    const saleId = sale({
+      uuid: opts.uuid,
+      atUtc: `${opts.day} 07:00:00`,
+      itemId: 1,
+      name: "Ungerol — 20 kg",
+      units: 1,
+      unitPriceCents: 100000,
+      lineCostCents: 76000,
+      cash: 100000,
+    });
+    const refund = opts.refundCents ?? 100000;
+    const cost = Math.round(76000 * (refund / 100000));
+    const { lastInsertRowid: rid } = run(
+      `INSERT INTO returns (sale_id, at, user_id, reason, refund_cents, credit_cents, method)
+       VALUES (?, ?, 1, 'came back', ?, 0, 'cash')`,
+      saleId,
+      `${opts.day} 10:00:00`,
+      refund,
+    );
+    run(
+      `INSERT INTO return_lines (return_id, sale_line_id, item_id, units, qty_milli,
+                                 refund_cents, cost_cents, restock, condition)
+       VALUES (?, (SELECT id FROM sale_lines WHERE sale_id = ?), 1, 1, 1000, ?, ?, ?, '')`,
+      rid,
+      saleId,
+      refund,
+      cost,
+      opts.restock ? 1 : 0,
+    );
+    return saleId;
+  }
+
+  test("a day with no return still earns its margin", () => {
+    sale({
+      uuid: "profit-clean",
+      atUtc: "2026-12-02 07:00:00",
+      itemId: 1,
+      name: "Ungerol — 20 kg",
+      units: 1,
+      unitPriceCents: 100000,
+      lineCostCents: 76000,
+      cash: 100000,
+    });
+    const p = profitSummary(dayRange("2026-12-02"));
+    assert.equal(p.salesCents, 100000);
+    assert.equal(p.cogsCents, 76000);
+    assert.equal(p.grossProfitCents, 24000);
+    assert.equal(p.returnedCents, 0, "nothing came back on the 2nd");
+  });
+
+  test("a drum that goes back on the shelf reverses the margin and nothing else", () => {
+    soldAndReturned({ day: "2026-12-05", uuid: "profit-restock", restock: true });
+    const p = profitSummary(dayRange("2026-12-05"));
+    assert.equal(p.salesCents, 0, "the shop kept none of the money");
+    assert.equal(p.cogsCents, 0, "and none of the cost, because it kept the drum");
+    assert.equal(p.grossProfitCents, 0, "the sale simply did not happen");
+    assert.equal(p.returnedCents, 100000);
+    assert.equal(p.returnedCostCents, 76000);
+  });
+
+  test("a drum written off costs the shop the goods, not just the margin", () => {
+    soldAndReturned({ day: "2026-12-06", uuid: "profit-writeoff", restock: false });
+    const p = profitSummary(dayRange("2026-12-06"));
+    assert.equal(p.salesCents, 0, "the money went back");
+    assert.equal(p.cogsCents, 76000, "but the drum is gone, so its cost stands");
+    assert.equal(p.grossProfitCents, -76000, "the shop is out exactly what the drum cost it");
+    assert.equal(p.returnedCostCents, 0, "nothing went back on the shelf");
+  });
+
+  test("half a sale coming back leaves half the margin", () => {
+    soldAndReturned({
+      day: "2026-12-07",
+      uuid: "profit-half",
+      restock: true,
+      refundCents: 50000,
+    });
+    const p = profitSummary(dayRange("2026-12-07"));
+    assert.equal(p.salesCents, 50000);
+    assert.equal(p.cogsCents, 38000);
+    assert.equal(p.grossProfitCents, 12000, "half of the 240 the whole drum earned");
+  });
+
+  test("the day-by-day column agrees with the total above it", () => {
+    for (const d of ["2026-12-05", "2026-12-06", "2026-12-07"]) {
+      const day = dailyProfit(dayRange(d)).find((r) => r.date === d);
+      const total = profitSummary(dayRange(d));
+      assert.ok(day, `${d} is still listed`);
+      assert.equal(day.salesCents, total.salesCents, `${d} sales`);
+      assert.equal(day.cogsCents, total.cogsCents, `${d} cost`);
+      assert.equal(day.netProfitCents, total.netProfitCents, `${d} net`);
+    }
+  });
+});

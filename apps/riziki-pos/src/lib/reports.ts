@@ -240,6 +240,14 @@ export interface DayTotals {
   creditCents: number;
   expenseCashCents: number;
   expenseMpesaCents: number;
+  /** Cash handed back over the counter today for goods that came back. */
+  refundCashCents: number;
+  /** Refunds sent back by phone today. */
+  refundMpesaCents: number;
+  /** M-Pesa in, less M-Pesa refunded — what the statement will show. */
+  mpesaNetCents: number;
+  /** The value of everything that came back today, however it was settled. */
+  returnedCents: number;
   /** What should physically be in the drawer: cash taken minus cash paid out. */
   floatCents: number;
   expectedCashCents: number;
@@ -283,10 +291,34 @@ export function dayTotals(date: string = businessDate()): DayTotals {
             - COALESCE(SUM((SELECT COALESCE(SUM(p.amount_cents), 0)
                               FROM payments p
                              WHERE p.sale_id = s.id
-                               AND p.method IN ('cash', 'mpesa'))), 0) AS credit
+                               AND p.method IN ('cash', 'mpesa'))), 0)
+            - COALESCE(SUM((SELECT COALESCE(SUM(r.credit_cents), 0)
+                              FROM returns r
+                             WHERE r.sale_id = s.id)), 0) AS credit
        FROM sales s
       WHERE s.status = 'completed'
         AND date(s.at, '+3 hours') = ?`,
+    date,
+  );
+
+  /*
+    GOODS THAT CAME BACK TODAY.
+
+    Counted by the return's own date, not the sale's, for the same reason
+    payments are: a drum brought back this afternoon against last week's
+    invoice comes out of THIS evening's drawer.
+
+    A refund is real money leaving — cash out of the till, or an M-Pesa sent
+    back — so it has to come off what the count expects to find. A credit
+    moves nothing; it only reduces what that customer owes, which the credit
+    figure above already accounts for.
+  */
+  const refunds = get<{ cash: number; mpesa: number; returned_total: number }>(
+    `SELECT COALESCE(SUM(CASE WHEN method = 'cash'  THEN refund_cents END), 0) AS cash,
+            COALESCE(SUM(CASE WHEN method = 'mpesa' THEN refund_cents END), 0) AS mpesa,
+            COALESCE(SUM(refund_cents + credit_cents), 0) AS returned_total
+       FROM returns
+      WHERE date(at, '+3 hours') = ?`,
     date,
   );
 
@@ -300,6 +332,9 @@ export function dayTotals(date: string = businessDate()): DayTotals {
 
   const cashIn = tenders?.cash ?? 0;
   const expenseCash = expenses?.cash ?? 0;
+  const refundCash = refunds?.cash ?? 0;
+  const refundMpesa = refunds?.mpesa ?? 0;
+  const mpesaIn = tenders?.mpesa ?? 0;
 
   const floatRow = get<{ value: string }>(
     `SELECT value FROM settings WHERE key = 'cash_float_cents'`,
@@ -311,16 +346,25 @@ export function dayTotals(date: string = businessDate()): DayTotals {
     salesCents: sales?.total ?? 0,
     saleCount: sales?.n ?? 0,
     cashInCents: cashIn,
-    mpesaCents: tenders?.mpesa ?? 0,
+    mpesaCents: mpesaIn,
     creditCents: creditRow?.credit ?? 0,
     expenseCashCents: expenseCash,
     expenseMpesaCents: expenses?.mpesa ?? 0,
+    refundCashCents: refundCash,
+    refundMpesaCents: refundMpesa,
+    mpesaNetCents: mpesaIn - refundMpesa,
+    returnedCents: refunds?.returned_total ?? 0,
     floatCents,
     // The float is money that was in the drawer before trading started, so the
     // count at close should find it on top of the day's takings. Without it a
     // shop that keeps change would read as over by the same amount every night,
     // and a real shortage would hide inside that noise.
-    expectedCashCents: floatCents + cashIn - expenseCash,
+    //
+    // A cash refund comes off for the same reason an expense does: the note
+    // physically left the drawer. Without this line the count reads short by
+    // every refund given, and the attendant is asked to explain a shortage
+    // the system itself created.
+    expectedCashCents: floatCents + cashIn - expenseCash - refundCash,
   };
 }
 
@@ -628,6 +672,33 @@ const MIX_SHORT_SQL = `
         AND part.line_total_cents = 0
         AND part.cost_cents = 0))`;
 
+/*
+  GOODS THAT CAME BACK, AND WHAT THEY DO TO PROFIT.
+
+  A sale stands as written — `sales.total_cents` and the line's frozen cost
+  are never edited, which is the whole point of an append-only ledger. So a
+  return has to be subtracted alongside, not patched in.
+
+  Revenue always comes off: the shop does not keep money for goods it does
+  not keep. Cost comes off ONLY where the goods were restocked, and that one
+  condition is what makes the two cases come out right:
+
+    restocked  — revenue −3,800, cost −3,000. The margin reverses and the
+                 drum is back on the shelf. Net effect on profit: −800.
+    written off — revenue −3,800, cost untouched. The goods are gone AND the
+                 money went back, so the day is out by the whole 3,800, of
+                 which 3,000 is stock destroyed. Which is the truth.
+
+  Summed from `return_lines` rather than from the head row, because the join
+  would otherwise multiply a two-line return's money by two.
+*/
+const RETURNS_SQL = `
+  SELECT COALESCE(SUM(rl.refund_cents), 0) AS revenue_back,
+         COALESCE(SUM(CASE WHEN rl.restock = 1 THEN rl.cost_cents ELSE 0 END), 0) AS cost_back
+    FROM return_lines rl
+    JOIN returns r ON r.id = rl.return_id
+   WHERE date(r.at, '+3 hours') BETWEEN ? AND ?`;
+
 export interface ProfitSummary {
   salesCents: number;
   cogsCents: number;
@@ -651,6 +722,10 @@ export interface ProfitSummary {
    * out at. Their profit is overstated by whatever the unpriced chemicals cost.
    */
   mixShortCents: number;
+  /** Money handed back or credited for goods returned in this period. */
+  returnedCents: number;
+  /** The cost of the returned goods that went back on the shelf. */
+  returnedCostCents: number;
 }
 
 /**
@@ -721,8 +796,16 @@ export function profitSummary(asked: DateRange): ProfitSummary {
     range.to,
   );
 
-  const salesCents = sales?.total ?? 0;
-  const cogsCents = cogs?.total ?? 0;
+  const back = get<{ revenue_back: number; cost_back: number }>(
+    RETURNS_SQL,
+    range.from,
+    range.to,
+  );
+
+  const returnedCents = back?.revenue_back ?? 0;
+  const returnedCostCents = back?.cost_back ?? 0;
+  const salesCents = (sales?.total ?? 0) - returnedCents;
+  const cogsCents = (cogs?.total ?? 0) - returnedCostCents;
   const expensesCents = expenses?.total ?? 0;
   const grossProfitCents = salesCents - cogsCents;
 
@@ -736,6 +819,8 @@ export function profitSummary(asked: DateRange): ProfitSummary {
     estimatedCostCents: cogs?.estimated ?? 0,
     uncostedSalesCents: cogs?.uncosted ?? 0,
     mixShortCents: cogs?.mix_short ?? 0,
+    returnedCents,
+    returnedCostCents,
   };
 }
 
@@ -803,16 +888,34 @@ export function dailyProfit(asked: DateRange): DayProfit[] {
     range.to,
   );
 
+  // Same adjustment as the total above it, grouped the same way — otherwise
+  // the days stop adding up to the month and the owner trusts neither.
+  const back = all<{ d: string; revenue_back: number; cost_back: number }>(
+    `SELECT date(r.at, '+3 hours') AS d,
+            COALESCE(SUM(rl.refund_cents), 0) AS revenue_back,
+            COALESCE(SUM(CASE WHEN rl.restock = 1 THEN rl.cost_cents ELSE 0 END), 0) AS cost_back
+       FROM return_lines rl
+       JOIN returns r ON r.id = rl.return_id
+      WHERE date(r.at, '+3 hours') BETWEEN ? AND ?
+      GROUP BY d`,
+    range.from,
+    range.to,
+  );
+
   const cogsBy = new Map(cogs.map((r) => [r.d, r.total]));
   const expBy = new Map(expenses.map((r) => [r.d, r.total]));
   const salesBy = new Map(sales.map((r) => [r.d, r]));
+  const backBy = new Map(back.map((r) => [r.d, r]));
 
-  // A day with an expense and no sale is still a day that lost money.
-  const days = [...new Set([...salesBy.keys(), ...expBy.keys()])].sort().reverse();
+  // A day with an expense and no sale is still a day that lost money — and so
+  // is a day whose only event was a drum coming back.
+  const days = [...new Set([...salesBy.keys(), ...expBy.keys(), ...backBy.keys()])]
+    .sort()
+    .reverse();
 
   return days.map((d) => {
-    const salesCents = salesBy.get(d)?.total ?? 0;
-    const cogsCents = cogsBy.get(d) ?? 0;
+    const salesCents = (salesBy.get(d)?.total ?? 0) - (backBy.get(d)?.revenue_back ?? 0);
+    const cogsCents = (cogsBy.get(d) ?? 0) - (backBy.get(d)?.cost_back ?? 0);
     const expensesCents = expBy.get(d) ?? 0;
     const grossProfitCents = salesCents - cogsCents;
     return {

@@ -66,7 +66,9 @@ async function saveClose(_prev: CloseState, formData: FormData): Promise<CloseSt
       totals.expectedCashCents,
       counted,
       variance,
-      totals.mpesaCents,
+      // Net of anything sent back by phone today, because this row is read
+      // against the M-Pesa statement, and the statement is net too.
+      totals.mpesaNetCents,
       totals.creditCents,
       note,
       user.id,
@@ -112,7 +114,15 @@ export default async function DayClosePage() {
           value={formatKes(totals.salesCents)}
           detail={`${totals.saleCount} ${totals.saleCount === 1 ? "sale" : "sales"}`}
         />
-        <Stat label="M-Pesa" value={formatKes(totals.mpesaCents)} detail="paid by phone" />
+        <Stat
+          label="M-Pesa"
+          value={formatKes(totals.mpesaNetCents)}
+          detail={
+            totals.refundMpesaCents > 0
+              ? `${formatKes(totals.mpesaCents)} in, ${formatKes(totals.refundMpesaCents)} sent back`
+              : "paid by phone"
+          }
+        />
         <Stat label="On credit" value={formatKes(totals.creditCents)} detail="not in the drawer" />
         <Stat
           label="Cash expenses"
@@ -120,6 +130,36 @@ export default async function DayClosePage() {
           detail="paid out today"
         />
       </div>
+
+      {/*
+        Only on a day something came back. A line of zeros every night teaches
+        the eye to skip the row, and this is a row that must be read on the
+        rare night it is not zero.
+      */}
+      {totals.returnedCents > 0 ? (
+        <div className="mt-2.5">
+          <Card>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-sm font-bold text-brand-deep">Goods came back today</span>
+              <span className="text-lg font-extrabold tracking-tight tnum">
+                {formatKes(totals.returnedCents)}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              {totals.refundCashCents > 0
+                ? `${formatKes(totals.refundCashCents)} of it was handed back in cash, so the drawer is lighter by that much tonight. `
+                : ""}
+              {totals.refundMpesaCents > 0
+                ? `${formatKes(totals.refundMpesaCents)} went back by M-Pesa. `
+                : ""}
+              {totals.returnedCents - totals.refundCashCents - totals.refundMpesaCents > 0
+                ? `${formatKes(totals.returnedCents - totals.refundCashCents - totals.refundMpesaCents)} came off customers' bills, so no money moved for it. `
+                : ""}
+              Sales above are what went out of the door, before these came back.
+            </p>
+          </Card>
+        </div>
+      ) : null}
 
       {/*
         The arithmetic and the count are one narrow task; the seven-night run of
@@ -137,6 +177,9 @@ export default async function DayClosePage() {
           ) : null}
           <Line label="Cash taken" value={formatKes(totals.cashInCents)} />
           <Line label="Less cash expenses" value={`− ${formatKes(totals.expenseCashCents)}`} />
+          {totals.refundCashCents > 0 ? (
+            <Line label="Less cash refunded" value={`− ${formatKes(totals.refundCashCents)}`} />
+          ) : null}
           <div className="mt-2 flex items-baseline justify-between gap-3 border-t border-line pt-2.5">
             <dt className="text-sm font-bold">Expected cash</dt>
             <dd className="text-2xl font-extrabold tracking-tight tnum">
@@ -152,9 +195,9 @@ export default async function DayClosePage() {
       {totals.expectedCashCents < 0 ? (
         <div className="mt-2.5">
           <Alert tone="warn">
-            Expected cash is below zero — today’s cash expenses were more than the cash
-            taken. That usually means the drawer started with a float that isn’t set up:
-            check the float in Users & settings, or the expense entries above.
+            Expected cash is below zero — today’s cash expenses and refunds were more than
+            the cash taken. That usually means the drawer started with a float that isn’t set
+            up: check the float in Users & settings, or the entries above.
           </Alert>
         </div>
       ) : null}
