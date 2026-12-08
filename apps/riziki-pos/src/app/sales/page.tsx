@@ -12,7 +12,7 @@ import {
   type SaleFilter,
 } from "@/lib/sales";
 import { listRange, readListPeriod } from "@/lib/list-range";
-import { businessDate, formatKes, formatDateTime } from "@/lib/units";
+import { businessDate, formatKes, formatQty, formatDateTime } from "@/lib/units";
 import { Alert, Chip, Empty, PageTitle, TableWrap, Th, Td, inputClass } from "@/components/ui";
 import { ListToolbar, Pager } from "@/components/section-nav";
 import { DateBar } from "@/components/date-bar";
@@ -260,11 +260,31 @@ export default async function SalesPage(props: {
                           l.qty_milli > 0
                             ? Math.round((l.cost_cents * 1000) / l.qty_milli)
                             : 0;
+                        /*
+                          HOW MUCH, NOT HOW MANY SCOOPS.
+
+                          Anything weighed out of a drum is one line with
+                          `units` of 1 — the scoop, not a count — so this read
+                          "1 × CAUSTIC SODA" whether two kilos went out or
+                          two hundred. The invoice has always shown the
+                          quantity for these; the sales list showed a 1, and
+                          the owner reasonably asked why the two disagree.
+
+                          Same rule as the invoice: a rate on the line means
+                          it was weighed, so say the weight. Anything sold
+                          whole is a count, and its size is already in the
+                          name.
+                        */
+                        const howMuch =
+                          l.rate_cents && l.canonical_unit
+                            ? `${formatQty(l.qty_milli, l.canonical_unit)} `
+                            : `${l.units} × `;
                         return (
                         <li key={i} className="text-[11px]">
                           <span className="flex items-baseline justify-between gap-2">
                             <span className="min-w-0 flex-1 truncate">
-                              {l.units} × {l.name_snapshot}
+                              <span className="tnum">{howMuch}</span>
+                              {l.name_snapshot}
                             </span>
                             <span className="text-muted tnum">{formatKes(l.line_total_cents)}</span>
                           </span>
