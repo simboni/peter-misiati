@@ -48,6 +48,30 @@ export interface PackBreakdown {
   /** The rest of the item's stock — what is still in the drum. */
   openingLooseMilli: number;
   closingLooseMilli: number;
+  /*
+    WHAT HAPPENED TO THE DRUM, and why the row was blank before.
+
+    The containers above have a full story — poured, sold, tipped back. The
+    drum had two numbers and three empty cells, so a shop that sold 800 kg
+    weighed out of it read a table whose only Sold figure was ten containers
+    and concluded, correctly, that the figure was not the salt it had sold.
+
+    Every one of these is derivable, because the drum is simply the item less
+    the containers: what the shop sold weighed out is everything it sold less
+    what left in a container, and so on down.
+  */
+  /** Bought, made or counted into the drum, less anything a mix took out. */
+  looseInMilli: number;
+  /** Poured out of the drum into containers. Positive. */
+  looseFilledMilli: number;
+  /** Containers tipped back in. Positive. */
+  looseOpenedMilli: number;
+  /** Weighed out of the drum and sold. Positive. */
+  looseSoldMilli: number;
+  /** What went out in containers, in weight — for the sentence under the table. */
+  soldPackedMilli: number;
+  /** True when the drum row adds up. False only where the shop is past zero. */
+  looseBalances: boolean;
   /** Batch numbers that filled containers of this item during the period. */
   batches: string[];
 }
@@ -81,8 +105,15 @@ export function sizeLabel(sizeMilli: number, unit: string): string {
  * a query each. Items that are not counted in containers are absent rather than
  * present-and-empty: a caller showing a breakdown wants to know there is none.
  */
-export function packBreakdowns(range: DateRange): Map<number, Omit<PackBreakdown,
-  "openingPackedMilli" | "closingPackedMilli" | "openingLooseMilli" | "closingLooseMilli">> {
+/** A breakdown before `withLoose` has worked the drum out. */
+export interface PackSizes {
+  itemId: number;
+  unit: string;
+  sizes: PackSizeMovement[];
+  batches: string[];
+}
+
+export function packBreakdowns(range: DateRange): Map<number, PackSizes> {
   const inRange = `date(pm.at, '+3 hours') BETWEEN @from AND @to`;
   const before = `date(pm.at, '+3 hours') < @from`;
 
@@ -130,7 +161,7 @@ export function packBreakdowns(range: DateRange): Map<number, Omit<PackBreakdown
     batchesOf.set(r.item_id, list);
   }
 
-  const out = new Map<number, { itemId: number; unit: string; sizes: PackSizeMovement[]; batches: string[] }>();
+  const out = new Map<number, PackSizes>();
   for (const r of rows) {
     const closing = r.before + r.filled - r.sold - r.opened + r.adjusted;
     // A size nobody has ever filled and nobody holds is noise on the screen.
@@ -166,17 +197,56 @@ export function packBreakdowns(range: DateRange): Map<number, Omit<PackBreakdown
  * in kilogrammes elsewhere — not a negative puddle in the drum.
  */
 export function withLoose(
-  base: { itemId: number; unit: string; sizes: PackSizeMovement[]; batches: string[] },
-  openingMilli: number,
-  closingMilli: number,
+  base: PackSizes,
+  row: {
+    openingMilli: number;
+    closingMilli: number;
+    boughtMilli: number;
+    madeMilli: number;
+    soldMilli: number;
+    usedMilli: number;
+    adjustedMilli: number;
+  },
 ): PackBreakdown {
-  const openingPackedMilli = base.sizes.reduce((n, s) => n + s.openingPacks * s.sizeMilli, 0);
-  const closingPackedMilli = base.sizes.reduce((n, s) => n + s.closingPacks * s.sizeMilli, 0);
+  const packed = (pick: (s: PackSizeMovement) => number) =>
+    base.sizes.reduce((n, s) => n + pick(s) * s.sizeMilli, 0);
+
+  const openingPackedMilli = packed((s) => s.openingPacks);
+  const closingPackedMilli = packed((s) => s.closingPacks);
+  const filledMilli = packed((s) => s.filledPacks);
+  const openedMilli = packed((s) => s.openedPacks);
+  const soldPackedMilli = packed((s) => s.soldPacks);
+  const adjustedPackedMilli = packed((s) => s.adjustedPacks);
+
+  const openingLooseMilli = Math.max(0, row.openingMilli - openingPackedMilli);
+  const closingLooseMilli = Math.max(0, row.closingMilli - closingPackedMilli);
+
+  /*
+    Everything that came into the drum other than by opening a container.
+
+    A container stocktake is in here as a negative: counting two more
+    jerricans onto the shelf does not conjure stock, so the same weight has
+    to leave the drum for the item's total to stand still.
+  */
+  const looseInMilli =
+    row.boughtMilli + row.madeMilli + row.adjustedMilli - row.usedMilli - adjustedPackedMilli;
+
+  // What was weighed out of the drum: everything sold, less what left sealed.
+  const looseSoldMilli = row.soldMilli - soldPackedMilli;
+
   return {
     ...base,
     openingPackedMilli,
     closingPackedMilli,
-    openingLooseMilli: Math.max(0, openingMilli - openingPackedMilli),
-    closingLooseMilli: Math.max(0, closingMilli - closingPackedMilli),
+    openingLooseMilli,
+    closingLooseMilli,
+    looseInMilli,
+    looseFilledMilli: filledMilli,
+    looseOpenedMilli: openedMilli,
+    looseSoldMilli,
+    soldPackedMilli,
+    looseBalances:
+      openingLooseMilli + looseInMilli + openedMilli - filledMilli - looseSoldMilli ===
+      closingLooseMilli,
   };
 }

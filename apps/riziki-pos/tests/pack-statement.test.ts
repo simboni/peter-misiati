@@ -161,3 +161,89 @@ test("a sale put back takes the container off what was sold", () => {
   assert.equal(after.soldPacks, before - 1, "one fewer went out after all");
   assert.equal(after.closingPacks, 8, "and it is standing there again");
 });
+
+/**
+ * THE DRUM MUST ACCOUNT FOR ITSELF.
+ *
+ * The shop looked at a 50 kg salt whose Sold column read 10 and said: ten is
+ * not the salt we sold. It was right. 1,300 kg had gone out — twenty-six bags'
+ * worth — but only ten left in a sealed container, and the other 800 kg was
+ * weighed out of the drum into whatever the customer brought. The drum's row
+ * had three empty cells, so none of it was anywhere on the screen.
+ *
+ * These are the shop's own numbers.
+ */
+const SALT = "PURECARE SALT";
+run(
+  `INSERT INTO items (chemical_id, name, kind, canonical_unit, size_milli, unit_label,
+                      sellable, price_basis, price_cents, cost_cents, packed)
+   VALUES (NULL, ?, 'bulk', 'kg', 50000, 'bag', 1, 'unit', 5000, 3000, 1)`,
+  SALT,
+);
+const salt = get<{ id: number }>(`SELECT id FROM items WHERE name = ?`, SALT)!.id;
+saveBundles({ itemId: salt }, [{ sizeMilli: 50_000, priceCents: 250_000, floorCents: 0 }]);
+const bag = itemBundles(salt)[0];
+
+const saltStock = (date: string, delta: number, reason: string) =>
+  run(
+    `INSERT INTO stock_movements (item_id, delta_milli, reason, user_id, at) VALUES (?, ?, ?, 1, ?)`,
+    salt, delta, reason, at(date),
+  );
+const saltPack = (date: string, delta: number, reason: string) =>
+  run(
+    `INSERT INTO pack_moves (item_id, bundle_id, delta, reason, user_id, at) VALUES (?, ?, ?, ?, 1, ?)`,
+    salt, bag.id, delta, reason, at(date),
+  );
+
+// Before the window: 520.937 kg, of which ten bags are filled and the rest loose.
+saltStock(YESTERDAY, 520_937, "purchase");
+saltPack(YESTERDAY, 10, "fill");
+
+// The day itself: 1,150 kg bought, 7 more bags filled, 1,300 kg sold in all —
+// ten of it in sealed bags, the remaining 800 kg weighed out of the drum.
+saltStock(TODAY, 1_150_000, "purchase");
+saltPack(TODAY, 7, "fill");
+saltStock(TODAY, -1_300_000, "sale");
+saltPack(TODAY, -10, "sale");
+
+const saltRow = () => stockStatement(statementRange("today", TODAY)).rows.find((r) => r.name === SALT)!;
+
+test("the containers still read as the shop counted them", () => {
+  const p = saltRow().packs!;
+  const s = p.sizes[0];
+  assert.equal(s.openingPacks, 10);
+  assert.equal(s.filledPacks, 7);
+  assert.equal(s.soldPacks, 10);
+  assert.equal(s.closingPacks, 7, "seven bags standing, as the screen said");
+});
+
+test("the drum shows what was weighed out of it", () => {
+  const p = saltRow().packs!;
+  assert.equal(p.looseSoldMilli, 800_000, "800 kg went out of the drum and showed nowhere");
+  assert.equal(p.soldPackedMilli, 500_000, "ten sealed bags is 500 kg of the 1,300");
+  assert.equal(p.looseFilledMilli, 350_000, "seven bags were poured out of the drum");
+  assert.equal(p.looseInMilli, 1_150_000, "and 1,150 kg was bought into it");
+});
+
+test("the drum's row adds up", () => {
+  const p = saltRow().packs!;
+  assert.equal(p.openingLooseMilli, 20_937, "what the shop saw at the top of the row");
+  assert.equal(p.closingLooseMilli, 20_937, "and at the bottom");
+  assert.equal(
+    p.openingLooseMilli + p.looseInMilli + p.looseOpenedMilli - p.looseFilledMilli - p.looseSoldMilli,
+    p.closingLooseMilli,
+    "opening + in + opened − filled − sold = closing",
+  );
+  assert.ok(p.looseBalances, "and the row says so itself");
+});
+
+test("every container that went out is accounted for in weight", () => {
+  const r = saltRow();
+  const p = r.packs!;
+  assert.equal(
+    p.soldPackedMilli + p.looseSoldMilli,
+    r.soldMilli,
+    "sealed plus weighed-out must come to everything that was sold",
+  );
+  assert.equal(r.soldMilli / 50_000, 26, "which is the twenty-six bags the shop counted");
+});

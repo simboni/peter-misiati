@@ -326,7 +326,17 @@ function computeStatement(range: DateRange): StockStatement {
       moved,
       // The loose figure needs the quantities this row has just worked out, so
       // the containers are finished here rather than in the query above.
-      packs: packs.has(r.id) ? withLoose(packs.get(r.id)!, r.opening, closing) : undefined,
+      packs: packs.has(r.id)
+        ? withLoose(packs.get(r.id)!, {
+            openingMilli: r.opening,
+            closingMilli: closing,
+            boughtMilli: r.bought,
+            madeMilli: r.made,
+            soldMilli: r.sold,
+            usedMilli: r.used,
+            adjustedMilli: r.adjusted,
+          })
+        : undefined,
     });
 
     totals.openingValueCents += value(r.opening, r.cost_cents);

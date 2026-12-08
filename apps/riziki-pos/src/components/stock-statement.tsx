@@ -10,6 +10,7 @@ import {
   type StatementSort,
   type SortDirection,
 } from "@/lib/stock-statement";
+import type { PackBreakdown, PackSizeMovement } from "@/lib/pack-statement";
 import { describeRange, type DateRange } from "@/lib/reports";
 import { Alert, TableWrap, Th, Td } from "@/components/ui";
 
@@ -405,6 +406,35 @@ export function StatementTable({
  * between: what was standing at the start, what was poured, what went out, what
  * was tipped back, and what is standing now.
  */
+/** "+2" / "−2", for a column where the sign is the whole meaning. */
+function signed(n: number): string {
+  return n > 0 ? `+${n}` : `−${Math.abs(n)}`;
+}
+
+function signedQty(milli: number, unit: string): string {
+  return milli > 0 ? `+${formatQty(milli, unit)}` : `−${formatQty(Math.abs(milli), unit)}`;
+}
+
+/** The largest container this item is kept in, which is how the shop counts it. */
+function biggest(p: PackBreakdown): PackSizeMovement | undefined {
+  return p.sizes.reduce<PackSizeMovement | undefined>(
+    (best, s) => (!best || s.sizeMilli > best.sizeMilli ? s : best),
+    undefined,
+  );
+}
+
+/**
+ * "1,300 kg" said as "26 × 50 kg", because that is the number the owner
+ * counted on the shelf and the one they came to this table looking for.
+ * Only said when it comes out even; "25.6 bags" helps nobody.
+ */
+function soldInSizes(soldMilli: number, p: PackBreakdown): string {
+  const b = biggest(p);
+  if (!b || b.sizeMilli <= 0) return "";
+  const n = soldMilli / b.sizeMilli;
+  return Number.isInteger(n) ? `${n} × ${b.label}` : `about ${Math.round(n)} × ${b.label}`;
+}
+
 function Containers({ row }: { row: StatementRow }) {
   const p = row.packs!;
   const standing = p.sizes.filter((s) => s.closingPacks > 0);
@@ -429,6 +459,7 @@ function Containers({ row }: { row: StatementRow }) {
             <tr className="text-muted">
               <th className="py-0.5 pr-2 text-left font-semibold">Size</th>
               <th className="py-0.5 px-1 text-right font-semibold">Opening</th>
+              <th className="py-0.5 px-1 text-right font-semibold">In</th>
               <th className="py-0.5 px-1 text-right font-semibold">Filled</th>
               <th className="py-0.5 px-1 text-right font-semibold">Sold</th>
               <th className="py-0.5 px-1 text-right font-semibold">Opened</th>
@@ -440,6 +471,11 @@ function Containers({ row }: { row: StatementRow }) {
               <tr key={s.bundleId} className="border-t border-line/70">
                 <td className="py-0.5 pr-2 font-semibold whitespace-nowrap">{s.label}</td>
                 <td className="py-0.5 px-1 text-right tnum text-muted">{s.openingPacks || "—"}</td>
+                {/* A container stocktake was computed and never drawn, so a
+                    corrected row did not add up and nobody could see why. */}
+                <td className="py-0.5 px-1 text-right tnum text-muted">
+                  {s.adjustedPacks ? signed(s.adjustedPacks) : "—"}
+                </td>
                 <td className="py-0.5 px-1 text-right tnum text-good">
                   {s.filledPacks ? `+${s.filledPacks}` : "—"}
                 </td>
@@ -450,12 +486,30 @@ function Containers({ row }: { row: StatementRow }) {
                 <td className="py-0.5 pl-1 text-right font-extrabold tnum">{s.closingPacks}</td>
               </tr>
             ))}
+            {/*
+              THE DRUM, WITH ITS STORY FILLED IN.
+
+              These three cells were blank. A shop that weighed 800 kg out of
+              the drum read a table whose only Sold figure was ten containers,
+              and said — rightly — that ten was not the salt it had sold.
+            */}
             <tr className="border-t border-line">
               <td className="py-0.5 pr-2 font-semibold text-muted">Loose in the drum</td>
               <td className="py-0.5 px-1 text-right tnum text-muted">
                 {formatQty(p.openingLooseMilli, unit)}
               </td>
-              <td colSpan={3} />
+              <td className="py-0.5 px-1 text-right tnum text-good">
+                {p.looseInMilli ? signedQty(p.looseInMilli, unit) : "—"}
+              </td>
+              <td className="py-0.5 px-1 text-right tnum text-muted">
+                {p.looseFilledMilli ? `−${formatQty(p.looseFilledMilli, unit)}` : "—"}
+              </td>
+              <td className="py-0.5 px-1 text-right tnum">
+                {p.looseSoldMilli ? `−${formatQty(p.looseSoldMilli, unit)}` : "—"}
+              </td>
+              <td className="py-0.5 px-1 text-right tnum text-muted">
+                {p.looseOpenedMilli ? `+${formatQty(p.looseOpenedMilli, unit)}` : "—"}
+              </td>
               <td className="py-0.5 pl-1 text-right font-extrabold tnum">
                 {formatQty(p.closingLooseMilli, unit)}
               </td>
@@ -467,6 +521,29 @@ function Containers({ row }: { row: StatementRow }) {
           <p className="mt-1.5 border-t border-line pt-1.5 text-[11px] text-muted">
             Filled from {p.batches.length === 1 ? "batch" : "batches"}{" "}
             <span className="font-semibold">{p.batches.join(", ")}</span>.
+          </p>
+        ) : null}
+
+        {/*
+          THE LINE THAT ANSWERS THE QUESTION THE TABLE RAISES.
+
+          The Sold column counts containers, and the owner reads it as the
+          salt that went out. Both are reasonable; they are just not the same
+          number. So say the whole figure once, in weight, and say it again in
+          the size the shop thinks in, which is what it was counting all along.
+        */}
+        {row.soldMilli > 0 ? (
+          <p className="mt-1.5 border-t border-line pt-1.5 text-[11px]">
+            <span className="font-semibold text-brand-deep">
+              {formatQty(row.soldMilli, unit)} sold in all
+            </span>
+            {biggest(p) ? ` — that is ${soldInSizes(row.soldMilli, p)}.` : "."}{" "}
+            {p.looseSoldMilli > 0 && p.soldPackedMilli > 0
+              ? `${formatQty(p.soldPackedMilli, unit)} of it went out in containers and ` +
+                `${formatQty(p.looseSoldMilli, unit)} was weighed out of the drum.`
+              : p.looseSoldMilli > 0
+                ? "All of it was weighed out of the drum rather than sold in containers."
+                : "All of it went out in containers."}
           </p>
         ) : null}
 
