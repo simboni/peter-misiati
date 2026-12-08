@@ -12,7 +12,9 @@ import { markSrc } from "@/lib/brand";
 import { PrintButton } from "./print-button";
 import { PayInvoiceForm } from "./pay-form";
 import { CorrectInvoiceForm } from "./correct-form";
+import { ReturnForm } from "./return-form";
 import { invoiceEdits } from "@/lib/invoice-edit";
+import { returnableLines, returnsForSale } from "@/lib/returns";
 import { listCustomers } from "@/lib/credit";
 
 export const dynamic = "force-dynamic";
@@ -47,7 +49,7 @@ const PRINT_CSS = `
  */
 export default async function InvoicePage(props: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ new?: string; paid?: string; corrected?: string }>;
+  searchParams: Promise<{ new?: string; paid?: string; corrected?: string; returned?: string }>;
 }) {
   const user = await currentUser();
   if (!user) redirect("/login");
@@ -55,7 +57,12 @@ export default async function InvoicePage(props: {
   // `params` and `searchParams` are Promises in Next.js 16 — synchronous access
   // was removed.
   const { id } = await props.params;
-  const { new: justSold, paid: justPaid, corrected: justCorrected } = await props.searchParams;
+  const {
+    new: justSold,
+    paid: justPaid,
+    corrected: justCorrected,
+    returned: justReturned,
+  } = await props.searchParams;
   const saleId = Number(id);
   if (!Number.isInteger(saleId)) notFound();
 
@@ -147,6 +154,13 @@ export default async function InvoicePage(props: {
         </div>
       ) : null}
 
+      {justReturned ? (
+        <div className="no-print mx-auto mb-4 max-w-[148mm] rounded-2xl bg-good-soft px-4 py-3 text-sm font-bold text-good">
+          The return is recorded. Anything fit to sell is back on the shelf, and the money has been
+          settled the way you chose.
+        </div>
+      ) : null}
+
       {paidCents > 0 ? (
         <div className="no-print mx-auto mb-4 max-w-[148mm] rounded-2xl bg-good-soft px-4 py-3 text-sm font-bold text-good">
           {formatKes(paidCents)} received.{" "}
@@ -191,6 +205,26 @@ export default async function InvoicePage(props: {
           customers={listCustomers().map((c) => ({ id: c.id, name: c.name }))}
           history={invoiceEdits(sale.id)}
         />
+
+        {/*
+          Beside the correction panel, for the same reason: a return is a
+          thing you do TO this invoice, so it belongs with the other things
+          you can do to it, where the eye already is.
+
+          A voided sale is not offered one — there is nothing left to take
+          back, and `recordReturn` refuses it anyway; better not to put a
+          button there at all than to have it refuse at the counter.
+        */}
+        {sale.status === "voided" ? null : (
+          <div className="mt-2">
+            <ReturnForm
+              saleId={sale.id}
+              lines={returnableLines(sale.id)}
+              past={returnsForSale(sale.id)}
+              balanceCents={balanceCents}
+            />
+          </div>
+        )}
       </div>
 
       <div className="sheet mx-auto rounded-2xl border border-line bg-white p-5 text-[13px] leading-relaxed">

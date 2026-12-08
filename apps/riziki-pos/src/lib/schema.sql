@@ -172,6 +172,17 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   reason       TEXT    NOT NULL CHECK (reason IN (
                  'opening', 'purchase', 'sale', 'sale_void', 'repack_out', 'repack_in',
                  'repack_loss', 'batch_consume', 'batch_output', 'adjustment', 'stocktake')),
+  -- NO 'return_in' HERE, DELIBERATELY. Goods coming back from a customer are
+  -- posted as 'adjustment' with the return named in the note, and the precise
+  -- record lives in `returns` / `return_lines`.
+  --
+  -- A new reason would need this CHECK changed, and SQLite cannot alter a
+  -- CHECK without rebuilding the table — on an append-only ledger guarded by
+  -- triggers, on a shop that has been trading since March. `IF NOT EXISTS`
+  -- would quietly do nothing on the till while working perfectly on a fresh
+  -- copy, which is the worst possible split: every return would fail at the
+  -- counter and nowhere else. A tidier label is not worth operating on the
+  -- ledger to get.
   ref_type     TEXT,
   ref_id       INTEGER,
   user_id      INTEGER REFERENCES users(id),
@@ -545,6 +556,91 @@ CREATE INDEX IF NOT EXISTS idx_pay_sale ON payments(sale_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_mpesa ON payments(mpesa_code) WHERE mpesa_code IS NOT NULL;
 -- Day close groups the day's tenders by Nairobi date; index the expression.
 CREATE INDEX IF NOT EXISTS idx_pay_bizdate ON payments(date(at, '+3 hours'));
+
+-- ------------------------------------------------------------------- returns
+--
+-- A RETURN IS NOT A VOID, AND CONFLATING THEM LOSES THE SHOP MONEY.
+--
+-- Voiding says the sale never happened: a mis-key, a double entry. Everything
+-- goes back, the document is struck out. A return says the sale DID happen and
+-- part of it has come back — one drum of three, a week later — and the invoice
+-- stands, because the customer has the other two.
+--
+-- Three things a void cannot express and this must:
+--
+--   PARTLY. One line, some of its quantity, at the price it was sold for.
+--
+--   WHETHER IT CAN BE SOLD AGAIN. This is a chemicals shop. A sealed drum goes
+--   back on the shelf; one that was opened, stood in the sun or had something
+--   poured into it must never be sold to the next customer. So every line says
+--   which, and a line that is written off moves no stock at all — the goods are
+--   gone, and the shop is out the money it handed back.
+--
+--   MONEY THAT WENT BACK A DIFFERENT WAY THAN IT CAME. A walk-in wants cash; a
+--   customer on account wants it off the bill. The two are recorded apart
+--   because one empties the till and the other does not, and the day's takings
+--   must not confuse them.
+CREATE TABLE IF NOT EXISTS returns (
+  id            INTEGER PRIMARY KEY,
+  sale_id       INTEGER NOT NULL REFERENCES sales(id),
+  at            TEXT    NOT NULL DEFAULT (datetime('now')),
+  user_id       INTEGER REFERENCES users(id),
+  reason        TEXT    NOT NULL,
+  -- Cash or M-Pesa actually handed back. Leaves the till, so day close counts it.
+  refund_cents  INTEGER NOT NULL DEFAULT 0 CHECK (refund_cents >= 0),
+  -- Taken off what this customer owes instead. No cash moves.
+  credit_cents  INTEGER NOT NULL DEFAULT 0 CHECK (credit_cents >= 0),
+  -- How the refund left, when there was one.
+  method        TEXT    CHECK (method IN ('cash', 'mpesa'))
+);
+CREATE INDEX IF NOT EXISTS idx_returns_sale ON returns(sale_id);
+CREATE INDEX IF NOT EXISTS idx_returns_bizdate ON returns(date(at, '+3 hours'));
+
+CREATE TABLE IF NOT EXISTS return_lines (
+  id            INTEGER PRIMARY KEY,
+  return_id     INTEGER NOT NULL REFERENCES returns(id),
+  -- Which line of the original invoice came back, so nothing can be returned
+  -- twice and the price is the one that was charged.
+  sale_line_id  INTEGER NOT NULL REFERENCES sale_lines(id),
+  item_id       INTEGER REFERENCES items(id),
+  units         INTEGER NOT NULL DEFAULT 1 CHECK (units > 0),
+  qty_milli     INTEGER NOT NULL CHECK (qty_milli > 0),
+  -- What this much of it was sold for, and therefore what comes off the bill.
+  refund_cents  INTEGER NOT NULL CHECK (refund_cents >= 0),
+  -- The cost it LEFT at, frozen on the sale line. Stock has to come back at
+  -- the cost it went out at or the weighted average quietly drifts every time
+  -- somebody returns something bought before the last price rise.
+  cost_cents    INTEGER NOT NULL DEFAULT 0,
+  -- 1: back on the shelf. 0: written off, never resold, no stock movement.
+  restock       INTEGER NOT NULL DEFAULT 1 CHECK (restock IN (0, 1)),
+  -- What was wrong with it, in the attendant's words.
+  condition     TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_return_lines_return ON return_lines(return_id);
+CREATE INDEX IF NOT EXISTS idx_return_lines_saleline ON return_lines(sale_line_id);
+
+-- Append-only, like every other ledger here. A return that can be edited after
+-- the goods are back on the shelf is a return that proves nothing.
+CREATE TRIGGER IF NOT EXISTS returns_no_update
+BEFORE UPDATE ON returns
+BEGIN
+  SELECT RAISE(ABORT, 'a return is a record of something that happened: enter a correcting one');
+END;
+CREATE TRIGGER IF NOT EXISTS returns_no_delete
+BEFORE DELETE ON returns
+BEGIN
+  SELECT RAISE(ABORT, 'a return is a record of something that happened: it cannot be deleted');
+END;
+CREATE TRIGGER IF NOT EXISTS return_lines_no_update
+BEFORE UPDATE ON return_lines
+BEGIN
+  SELECT RAISE(ABORT, 'return lines are written once with the return');
+END;
+CREATE TRIGGER IF NOT EXISTS return_lines_no_delete
+BEFORE DELETE ON return_lines
+BEGIN
+  SELECT RAISE(ABORT, 'return lines are written once with the return');
+END;
 
 -- --------------------------------------------------------- suppliers & purchases
 

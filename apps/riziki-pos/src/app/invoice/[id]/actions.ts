@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { payInvoice, type PaymentMethod } from "@/lib/credit";
 import { editInvoiceDetails } from "@/lib/invoice-edit";
+import { recordReturn, type ReturnLineInput } from "@/lib/returns";
 import { toCents } from "@/lib/units";
 
 export interface PayState {
@@ -121,4 +122,75 @@ export async function correctInvoiceAction(
   // it had in fact worked.
   revalidatePath(`/invoice/${saleId}`);
   redirect(`/invoice/${saleId}?corrected=1`);
+}
+
+export interface ReturnState {
+  error?: string;
+}
+
+/**
+ * Take goods back against this invoice.
+ *
+ * Every decision that matters is the counter's and arrives in the form: how
+ * much of each line, whether each is fit to sell again, and whether the money
+ * goes back or comes off the bill. This only unpacks it — `recordReturn` holds
+ * the rules, and it refuses anything that would hand back more than went out.
+ */
+export async function recordReturnAction(
+  _prev: ReturnState,
+  formData: FormData,
+): Promise<ReturnState> {
+  const user = await requireUser();
+
+  const saleId = Number(formData.get("saleId"));
+  if (!Number.isInteger(saleId) || saleId <= 0) return { error: "Which invoice?" };
+
+  /*
+    One row per line of the invoice, and only the ones with a quantity typed
+    in. A return of nothing is a mistake, not an empty return.
+  */
+  const lines: ReturnLineInput[] = [];
+  for (const [key, value] of formData.entries()) {
+    const m = /^qty:(\d+)$/.exec(key);
+    if (!m) continue;
+    const qty = Number(String(value).trim());
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const saleLineId = Number(m[1]);
+    /*
+      The box asked either for containers or for weight, and said which in
+      the hidden `per:` field beside it: the size of one container, or 1000
+      for a kilo. One multiplication covers both, and a missing field falls
+      back to the kilo rather than silently returning a thousandth.
+    */
+    const per = Number(formData.get(`per:${saleLineId}`));
+    const perMilli = Number.isFinite(per) && per > 0 ? per : 1000;
+    lines.push({
+      saleLineId,
+      qtyMilli: Math.round(qty * perMilli),
+      restock: formData.get(`fit:${saleLineId}`) === "1",
+      condition: String(formData.get(`condition:${saleLineId}`) ?? ""),
+    });
+  }
+
+  if (!lines.length) return { error: "Say how much of something came back." };
+
+  const settle = formData.get("settle") === "credit" ? "credit" : "refund";
+
+  try {
+    recordReturn({
+      saleId,
+      reason: String(formData.get("reason") ?? ""),
+      lines,
+      settle,
+      method: formData.get("method") === "mpesa" ? "mpesa" : "cash",
+      userId: user.id,
+    });
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "That return did not save." };
+  }
+
+  // Outside the try: redirect() reports itself by throwing, and the catch
+  // above would otherwise call a successful return a failure.
+  revalidatePath(`/invoice/${saleId}`);
+  redirect(`/invoice/${saleId}?returned=1`);
 }
