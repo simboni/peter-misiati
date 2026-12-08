@@ -158,15 +158,20 @@ export async function recordReturnAction(
     const saleLineId = Number(m[1]);
     /*
       The box asked either for containers or for weight, and said which in
-      the hidden `per:` field beside it: the size of one container, or 1000
-      for a kilo. One multiplication covers both, and a missing field falls
-      back to the kilo rather than silently returning a thousandth.
+      the hidden `per:` field beside it: the size of one container, or 0 when
+      it asked for a weight. One multiplication covers both.
+
+      The same field settles the container count on the record. Guessing it
+      from the quantity would be wrong either way round — 1 kg is one tin of
+      a kilo, or part of one drum, and only the form knows which it asked.
     */
     const per = Number(formData.get(`per:${saleLineId}`));
-    const perMilli = Number.isFinite(per) && per > 0 ? per : 1000;
+    const packed = Number.isFinite(per) && per > 0;
+    const perMilli = packed ? per : 1000;
     lines.push({
       saleLineId,
       qtyMilli: Math.round(qty * perMilli),
+      units: packed ? Math.round(qty) : 1,
       restock: formData.get(`fit:${saleLineId}`) === "1",
       condition: String(formData.get(`condition:${saleLineId}`) ?? ""),
     });

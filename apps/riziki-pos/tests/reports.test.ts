@@ -18,7 +18,7 @@ import { join } from "node:path";
 // Must be set before ANY import that touches the database module.
 process.env.RIZIKI_DB = join(mkdtempSync(join(tmpdir(), "riziki-reports-")), "test.db");
 
-const { run, db } = await import("../src/lib/db.ts");
+const { run, get, db } = await import("../src/lib/db.ts");
 const {
   dayTotals,
   profitSummary,
@@ -1220,5 +1220,135 @@ describe("a return takes its profit back out", () => {
       assert.equal(day.cogsCents, total.cogsCents, `${d} cost`);
       assert.equal(day.netProfitCents, total.netProfitCents, `${d} net`);
     }
+  });
+});
+
+/**
+ * The product table, when goods come back.
+ *
+ * The headline already nets returns out. If this table did not, the two
+ * would disagree on any week with a return, and a report that disagrees
+ * with itself is worse than no report.
+ */
+describe("the product table nets out what came back", () => {
+  /** One drum of a named product sold, and some of it returned. */
+  function soldAndBack(opts: {
+    day: string;
+    uuid: string;
+    itemId: number;
+    name: string;
+    units: number;
+    restock: boolean;
+    returnUnits: number;
+  }) {
+    const saleId = sale({
+      uuid: opts.uuid,
+      atUtc: `${opts.day} 07:00:00`,
+      itemId: opts.itemId,
+      name: opts.name,
+      units: opts.units,
+      unitPriceCents: 100000,
+      lineCostCents: 76000 * opts.units,
+      cash: 100000 * opts.units,
+    });
+    const lineId = get<{ id: number }>(
+      `SELECT id FROM sale_lines WHERE sale_id = ?`,
+      saleId,
+    )!.id;
+    if (opts.returnUnits > 0) {
+      const { lastInsertRowid: rid } = run(
+        `INSERT INTO returns (sale_id, at, user_id, reason, refund_cents, credit_cents, method)
+         VALUES (?, ?, 1, 'came back', ?, 0, 'cash')`,
+        saleId,
+        `${opts.day} 10:00:00`,
+        100000 * opts.returnUnits,
+      );
+      run(
+        `INSERT INTO return_lines (return_id, sale_line_id, item_id, units, qty_milli,
+                                   refund_cents, cost_cents, restock, condition)
+         VALUES (?, ?, ?, 1, ?, ?, ?, ?, '')`,
+        rid,
+        lineId,
+        opts.itemId,
+        // The sale put units × 1000 on the line; take back the same share.
+        opts.returnUnits * 1000,
+        100000 * opts.returnUnits,
+        76000 * opts.returnUnits,
+        opts.restock ? 1 : 0,
+      );
+    }
+    return saleId;
+  }
+
+  test("a restocked return takes its revenue, cost and count off the product", () => {
+    const DAY = "2026-12-12";
+    soldAndBack({
+      day: DAY, uuid: "pp-restock", itemId: 1, name: "Ungerol — 20 kg",
+      units: 3, restock: true, returnUnits: 1,
+    });
+    const row = profitPerProduct(dayRange(DAY)).find((r) => r.item_id === 1);
+    assert.ok(row, "the product is still listed");
+    assert.equal(row.revenue_cents, 200000, "three sold, one back: two drums of revenue");
+    assert.equal(row.cost_cents, 152000, "and two drums of cost");
+    assert.equal(row.profit_cents, 48000);
+    assert.equal(row.units, 2, "the count must drop too, or price per unit reads wrong");
+  });
+
+  test("a written-off return keeps the cost on the product that lost it", () => {
+    const DAY = "2026-12-13";
+    soldAndBack({
+      day: DAY, uuid: "pp-writeoff", itemId: 1, name: "Ungerol — 20 kg",
+      units: 3, restock: false, returnUnits: 1,
+    });
+    const row = profitPerProduct(dayRange(DAY)).find((r) => r.item_id === 1);
+    assert.ok(row);
+    assert.equal(row.revenue_cents, 200000, "the money for the third drum went back");
+    assert.equal(row.cost_cents, 228000, "but all three drums left the shop");
+    assert.equal(row.profit_cents, -28000, "two drums of margin, less one drum destroyed");
+  });
+
+  test("the product rows add up to the headline", () => {
+    for (const d of ["2026-12-12", "2026-12-13"]) {
+      const rows = profitPerProduct(dayRange(d), 200);
+      const total = profitSummary(dayRange(d));
+      const revenue = rows.reduce((n, r) => n + r.revenue_cents, 0);
+      const cost = rows.reduce((n, r) => n + r.cost_cents, 0);
+      assert.equal(revenue, total.salesCents, `${d} revenue`);
+      assert.equal(cost, total.cogsCents, `${d} cost`);
+    }
+  });
+
+  test("a drum returned long after it was sold shows as this period's loss", () => {
+    // Sold on the 20th, brought back on the 27th. The 27th sold nothing.
+    const saleId = sale({
+      uuid: "pp-late",
+      atUtc: "2026-12-20 07:00:00",
+      itemId: 2,
+      name: "1 L bottle",
+      units: 1,
+      unitPriceCents: 100000,
+      lineCostCents: 76000,
+      cash: 100000,
+    });
+    const lineId = get<{ id: number }>(`SELECT id FROM sale_lines WHERE sale_id = ?`, saleId)!.id;
+    const { lastInsertRowid: rid } = run(
+      `INSERT INTO returns (sale_id, at, user_id, reason, refund_cents, credit_cents, method)
+       VALUES (?, '2026-12-27 10:00:00', 1, 'leaked', 100000, 0, 'cash')`,
+      saleId,
+    );
+    run(
+      `INSERT INTO return_lines (return_id, sale_line_id, item_id, units, qty_milli,
+                                 refund_cents, cost_cents, restock, condition)
+       VALUES (?, ?, 2, 1, 1000, 100000, 76000, 0, 'leaked')`,
+      rid,
+      lineId,
+    );
+
+    const rows = profitPerProduct(dayRange("2026-12-27"), 200);
+    const row = rows.find((r) => r.item_id === 2);
+    assert.ok(row, "the product must appear, though nothing was sold that day");
+    assert.ok(row.name, "and it must be named, though no sale that day names it");
+    assert.equal(row.revenue_cents, -100000, "money went out of the door");
+    assert.equal(row.profit_cents, -100000, "written off, so the cost stays on the 20th");
   });
 });

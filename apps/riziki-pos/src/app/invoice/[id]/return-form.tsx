@@ -143,10 +143,14 @@ export function ReturnForm({
                             defaultValue=""
                           />
                         </Field>
+                        {/* The size of one container, or 0 when the box
+                            asked for a weight. Zero is the signal, so the
+                            server never has to guess whether a 1 kg answer
+                            meant one tin or one kilo. */}
                         <input
                           type="hidden"
                           name={`per:${l.saleLineId}`}
-                          value={l.packMilli > 0 ? l.packMilli : 1000}
+                          value={l.packMilli}
                         />
                         <Field label="Can it be sold again?">
                           <select className={inputClass} name={`fit:${l.saleLineId}`} defaultValue="1">

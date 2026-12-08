@@ -1043,6 +1043,38 @@ export function profitPerProduct(asked: DateRange, limit = 20): ProductProfit[] 
         WHERE s.status = 'completed'
           AND date(s.at, '+3 hours') BETWEEN ? AND ?
      ),
+     /*
+       GOODS THAT CAME BACK, AS NEGATIVE LINES.
+
+       Done here rather than subtracted from the finished rows because this
+       table is ordered and then cut to the top twenty. Adjusting afterwards
+       would rank a product by a figure it no longer has, and would drop a
+       product whose only event this period was a drum coming back against
+       last month's invoice — which is exactly the row the owner needs to
+       see, because it is this period's loss.
+
+       The unit count is derived from the share of the line that came back,
+       not read from the return row: a return of two drums must take two off
+       the count, and the quantity is the only field that always knows how
+       many.
+     */
+     back AS (
+       SELECT rl.item_id,
+              sl.name_snapshot,
+              sl.id                                   AS src_id,
+              CASE WHEN sl.qty_milli > 0
+                   THEN CAST(ROUND(1.0 * sl.units * rl.qty_milli / sl.qty_milli) AS INTEGER)
+                   ELSE 0 END                         AS units,
+              rl.qty_milli,
+              rl.refund_cents,
+              CASE WHEN rl.restock = 1 THEN rl.cost_cents ELSE 0 END AS cost_back,
+              i.canonical_unit                        AS unit
+         FROM return_lines rl
+         JOIN returns r     ON r.id = rl.return_id
+         JOIN sale_lines sl ON sl.id = rl.sale_line_id
+         LEFT JOIN items i  ON i.id = rl.item_id
+        WHERE date(r.at, '+3 hours') BETWEEN ? AND ?
+     ),
      parent AS (SELECT * FROM scoped WHERE is_parent = 1),
      /* An unpriced recipe line only counts as an ingredient when the sale
         really does carry the mixed product it belongs to. */
@@ -1083,9 +1115,27 @@ export function profitPerProduct(asked: DateRange, limit = 20): ProductProfit[] 
        UNION ALL
        SELECT p.*, COALESCE(sh.cost, 0), COALESCE(sh.est, 0), COALESCE(sh.unc, 0)
          FROM parent p LEFT JOIN share sh ON sh.id = p.id
+       UNION ALL
+       /*
+         The same nineteen columns, negated. The cost only comes back off
+         where the goods did: a drum written off leaves its cost standing,
+         so the product carries the loss of the stock it destroyed.
+
+         The id is negated too, which keeps these rows out of the way of the
+         name lookup below — a product still being sold is named by its most
+         recent SALE, not by the last thing returned.
+       */
+       SELECT -b.src_id, 0, b.item_id, b.name_snapshot,
+              -b.units, -b.qty_milli, 0, -b.refund_cents,
+              NULL, NULL, b.unit, -b.cost_back, 0, 0, 0, 0,
+              -b.cost_back, 0, 0
+         FROM back b
      )
      SELECT MIN(line.item_id)                         AS item_id,
-            (SELECT x.name_snapshot FROM scoped x
+            /* Read from line, not from scoped: a product whose only
+               appearance this period is a return has no scoped row to be
+               named by. */
+            (SELECT x.name_snapshot FROM line x
               WHERE COALESCE(x.item_id, -1) = COALESCE(line.item_id, -1)
                 AND (line.item_id IS NOT NULL OR x.name_snapshot = line.name_snapshot)
               ORDER BY x.id DESC LIMIT 1)             AS name,
@@ -1103,6 +1153,9 @@ export function profitPerProduct(asked: DateRange, limit = 20): ProductProfit[] 
       ORDER BY (COALESCE(SUM(line.line_total_cents), 0)
                 - COALESCE(SUM(line.cost_eff), 0)) DESC
       LIMIT ?`,
+    // scoped, then back, then the limit — in the order the ? marks appear.
+    range.from,
+    range.to,
     range.from,
     range.to,
     limit,
