@@ -167,6 +167,59 @@ for (const it of items) {
   }
 }
 
+head("4b. WHY CAN THIS NOT BE SOLD PAST ZERO?");
+/*
+  ASKED THREE TIMES, ABOUT UNGEROL, AND GUESSED AT TWICE.
+
+  Selling past zero works for one product and refuses for another, and the
+  reason is never on the screen that refuses. Three numbers interact: the
+  shop rule, the allowance the item carries itself, and -- for a BUNDLE --
+  the size of the container, because the allowance is a weight and half a
+  borrowed drum is not a thing anybody carries. A 50 kg allowance against a
+  170 kg drum buys floor(0.29) = none of it, while 20 kg containers divide
+  cleanly and nobody notices anything wrong.
+
+  No apostrophes anywhere in here: this whole script lives inside single
+  quotes in the shell, and one would end it.
+*/
+const ruleRow = one(`SELECT value FROM settings WHERE key = ?`, "oversell_all");
+const capRow = one(`SELECT value FROM settings WHERE key = ?`, "oversell_cap_milli");
+const on = (ruleRow ? ruleRow.value : "1") !== "0";
+const ruleCap = Number((capRow ? capRow.value : "0") || 0);
+console.log(`  shop rule  : ${on ? "anything may be sold past zero" : "OFF -- only an allowance on the item counts"}`);
+console.log(`  shop limit : ${on ? (ruleCap > 0 ? (ruleCap / 1000) + " per unit" : "no limit") : "n/a"}`);
+console.log("");
+
+for (const it of items) {
+  const ownRow = one(`SELECT COALESCE(oversell_milli, 0) AS v FROM items WHERE id = ?`, it.id);
+  const own = Number(ownRow ? ownRow.v : 0);
+  // The same arithmetic allowanceOf() does, said out loud.
+  const allowance = on ? (ruleCap > 0 ? Math.max(own, ruleCap) : Infinity) : own;
+  console.log(`  #${it.id} ${it.name}`);
+  console.log(`     allowance on the item : ${own > 0 ? U(own, it.unit) : "none set"}`);
+  console.log(
+    `     so it may go          : ${allowance === Infinity ? "as far as it takes" : U(allowance, it.unit)} past zero`,
+  );
+  if (allowance === 0) {
+    warn("     IT MAY NOT GO PAST ZERO AT ALL -- shop rule off, no allowance on");
+    warn("     the item. That is the refusal, and no container size is involved.");
+  }
+  const sizes = q(
+    `SELECT size_milli AS size FROM bundles WHERE item_id = ? AND active = 1 ORDER BY size_milli DESC`,
+    it.id,
+  );
+  for (const b of sizes) {
+    const whole = allowance === Infinity ? Infinity : Math.floor(allowance / b.size);
+    const says =
+      whole === Infinity ? "any number" : whole === 0 ? "NONE -- bigger than the allowance" : String(whole);
+    console.log(`     ${U(b.size, it.unit).padEnd(10)} may be fetched: ${says}`);
+  }
+  if (!sizes.length) console.log("     (no sizes -- sold loose, so the allowance applies as a weight)");
+  console.log("");
+}
+console.log("  A size reading NONE is the whole answer: raise the shop limit above");
+console.log("  that container, or set it to 0 for no limit, under Users and settings.");
+
 head("5. SO WHERE DOES A DIFFERENCE COME FROM?");
 console.log("  The system figure is not typed in anywhere — it is the sum of");
 console.log("  section 2. If the shelf holds more than the system says, then one");
