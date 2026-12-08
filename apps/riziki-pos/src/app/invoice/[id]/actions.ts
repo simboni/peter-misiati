@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { payInvoice, type PaymentMethod } from "@/lib/credit";
+import { editInvoiceDetails } from "@/lib/invoice-edit";
 import { toCents } from "@/lib/units";
 
 export interface PayState {
@@ -72,4 +73,52 @@ export async function payInvoiceAction(_prev: PayState, formData: FormData): Pro
     would otherwise swallow it and report it as a failure.
   */
   redirect(`/invoice/${saleIdForRedirect}?paid=${paid}`);
+}
+
+export interface CorrectState {
+  error?: string;
+}
+
+/**
+ * Correct the details on an issued invoice.
+ *
+ * Only the customer and the note: what the invoice is WORTH is stock and cash
+ * that already moved, and is corrected by voiding and reissuing. The database
+ * enforces that line whatever this action tries — see `invoice-edit.ts`.
+ *
+ * `requireUser()` first, because a Server Action is reachable by a direct POST
+ * and not only through the button we drew. Anyone signed in may correct an
+ * invoice; the log is the control, and it is written inside the same
+ * transaction as the change.
+ */
+export async function correctInvoiceAction(
+  _prev: CorrectState,
+  formData: FormData,
+): Promise<CorrectState> {
+  const user = await requireUser();
+
+  const saleId = Number(formData.get("saleId"));
+  if (!Number.isInteger(saleId) || saleId <= 0) return { error: "Which invoice?" };
+
+  const raw = String(formData.get("customerId") ?? "");
+  const customerId = raw === "" ? null : Number(raw);
+  if (customerId !== null && !Number.isInteger(customerId)) {
+    return { error: "That is not a customer." };
+  }
+
+  try {
+    editInvoiceDetails(
+      saleId,
+      { customerId, note: String(formData.get("note") ?? "") },
+      user.id,
+    );
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "That correction did not save." };
+  }
+
+  // Outside the try, deliberately: redirect() reports itself by throwing, and
+  // a catch above would swallow it and tell the counter the save failed when
+  // it had in fact worked.
+  revalidatePath(`/invoice/${saleId}`);
+  redirect(`/invoice/${saleId}?corrected=1`);
 }

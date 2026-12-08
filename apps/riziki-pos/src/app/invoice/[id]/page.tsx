@@ -11,6 +11,9 @@ import { Letterhead } from "@/components/letterhead";
 import { markSrc } from "@/lib/brand";
 import { PrintButton } from "./print-button";
 import { PayInvoiceForm } from "./pay-form";
+import { CorrectInvoiceForm } from "./correct-form";
+import { invoiceEdits } from "@/lib/invoice-edit";
+import { listCustomers } from "@/lib/credit";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +47,7 @@ const PRINT_CSS = `
  */
 export default async function InvoicePage(props: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ new?: string; paid?: string }>;
+  searchParams: Promise<{ new?: string; paid?: string; corrected?: string }>;
 }) {
   const user = await currentUser();
   if (!user) redirect("/login");
@@ -52,7 +55,7 @@ export default async function InvoicePage(props: {
   // `params` and `searchParams` are Promises in Next.js 16 — synchronous access
   // was removed.
   const { id } = await props.params;
-  const { new: justSold, paid: justPaid } = await props.searchParams;
+  const { new: justSold, paid: justPaid, corrected: justCorrected } = await props.searchParams;
   const saleId = Number(id);
   if (!Number.isInteger(saleId)) notFound();
 
@@ -138,6 +141,12 @@ export default async function InvoicePage(props: {
 
       {/* Rendered by the server, so it is still here after a payment that
           settled the bill and took the form away with it. */}
+      {justCorrected ? (
+        <div className="no-print mx-auto mb-4 max-w-[148mm] rounded-2xl bg-good-soft px-4 py-3 text-sm font-bold text-good">
+          The invoice has been corrected, and the change is on its record below.
+        </div>
+      ) : null}
+
       {paidCents > 0 ? (
         <div className="no-print mx-auto mb-4 max-w-[148mm] rounded-2xl bg-good-soft px-4 py-3 text-sm font-bold text-good">
           {formatKes(paidCents)} received.{" "}
@@ -430,6 +439,23 @@ export default async function InvoicePage(props: {
           behind a hamburger, making it two taps to undo one. The wholesale link
           is already at the top of the page for those bills, so it is not
           repeated here. */}
+      {/*
+        Correcting the document, under it rather than above it.
+
+        The errand most people are on is printing or taking money; correcting
+        a detail is the rare one, so it is a line to press rather than a form
+        in the way. It replaces the shop's habit of voiding a good sale and
+        typing it again — the ledger carries one cancelled at 09:42 for the
+        reason "TO NAME IT".
+      */}
+      <CorrectInvoiceForm
+        saleId={sale.id}
+        customerId={sale.customer_id ?? null}
+        note={sale.note ?? ""}
+        customers={listCustomers().map((c) => ({ id: c.id, name: c.name }))}
+        history={invoiceEdits(sale.id)}
+      />
+
       <div className="no-print mt-4 flex flex-wrap items-center gap-x-4 text-sm font-bold text-brand [&>a]:inline-flex [&>a]:min-h-11 [&>a]:items-center sm:[&>a]:min-h-9">
         {sale.tier !== "wholesale" ? <Link href="/customers">All debtors</Link> : null}
         {sale.customer_id ? (

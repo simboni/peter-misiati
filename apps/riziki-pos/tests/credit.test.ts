@@ -560,3 +560,100 @@ test("a hidden customer can be put back", () => {
 test("removing somebody who is not there is refused, not ignored", () => {
   assert.throws(() => credit.removeCustomer(999_999, OWNER), /no longer on file/i);
 });
+
+// ------------------------------------------------- correcting an invoice
+
+const edits = await import("../src/lib/invoice-edit.ts");
+
+test("the customer on an issued invoice can be corrected", () => {
+  /*
+    THE VOID THIS REPLACES.
+
+    This shop's ledger carries a sale cancelled at 09:42 with the reason
+    "TO NAME IT" — a perfectly good sale thrown away and typed again because
+    there was no way to attach a customer afterwards. The void then landed on
+    a different day from the sale, which is what made a morning's stock
+    figures impossible to read. Naming a customer is not a reason to cancel
+    a sale.
+  */
+  const wrong = newCustomer("Wrong Name Ltd");
+  const right = newCustomer("Right Name Ltd");
+  const sale = newSale(wrong, 100_000, 0);
+
+  edits.editInvoiceDetails(sale, { customerId: right }, OWNER as number);
+
+  const after = dbm.get<{ customer_id: number }>(
+    `SELECT customer_id FROM sales WHERE id = ?`,
+    sale,
+  );
+  assert.equal(after!.customer_id, right, "the invoice now belongs to the right customer");
+});
+
+test("moving an unpaid invoice moves what is owed with it", () => {
+  // The debt lives on the sale row, so correcting the name IS correcting the
+  // ledger of who owes what. That is the point, and the reason it is logged.
+  const a = newCustomer("Owes Nothing Ltd");
+  const b = newCustomer("Owes It Really Ltd");
+  const sale = newSale(a, 250_000, 0);
+
+  const owedBy = (id: number) =>
+    dbm.get<{ n: number }>(
+      `SELECT COALESCE(SUM(total_cents - paid_cents), 0) AS n FROM sales
+        WHERE customer_id = ? AND status != 'voided'`,
+      id,
+    )!.n;
+
+  assert.equal(owedBy(a), 250_000);
+  edits.editInvoiceDetails(sale, { customerId: b }, OWNER as number);
+  assert.equal(owedBy(a), 0, "it left the wrong customer");
+  assert.equal(owedBy(b), 250_000, "and landed on the right one");
+});
+
+test("every correction is written down, with what it was", () => {
+  // The log is the whole control: anyone signed in may correct an invoice,
+  // so a change nobody can see afterwards would be worse than no edit at all.
+  const from = newCustomer("Before Ltd");
+  const to = newCustomer("After Ltd");
+  const sale = newSale(from, 50_000, 0);
+
+  edits.editInvoiceDetails(sale, { customerId: to, note: "PO 4471" }, OWNER as number);
+
+  const log = edits.invoiceEdits(sale);
+  assert.equal(log.length, 1, "one correction, one entry");
+  assert.match(log[0].detail, /Before Ltd → After Ltd/, `says what it was: ${log[0].detail}`);
+  assert.match(log[0].detail, /PO 4471/, "and the note it gained");
+  assert.ok(log[0].who, "and who did it");
+});
+
+test("a correction that changes nothing writes no entry", () => {
+  const who = newCustomer("Unchanged Ltd");
+  const sale = newSale(who, 10_000, 0);
+  edits.editInvoiceDetails(sale, { customerId: who }, OWNER as number);
+  assert.equal(edits.invoiceEdits(sale).length, 0, "no change, no noise in the log");
+});
+
+test("the money on an invoice still cannot be edited", () => {
+  /*
+    The line this feature must not cross. Quantities and prices are stock and
+    cash that already moved; they are corrected by voiding and reissuing, not
+    by rewriting the record. The database refuses it even if a screen asked.
+  */
+  const who = newCustomer("Fixed Total Ltd");
+  const sale = newSale(who, 80_000, 0);
+  assert.throws(
+    () => dbm.run(`UPDATE sales SET total_cents = 1 WHERE id = ?`, sale),
+    /total, time and tier are fixed/,
+  );
+});
+
+test("a voided invoice is not corrected — the one that replaced it is", () => {
+  const who = newCustomer("Voided Ltd");
+  const other = newCustomer("Someone Else Ltd");
+  const sale = newSale(who, 30_000, 0);
+  dbm.run(`UPDATE sales SET status = 'voided' WHERE id = ?`, sale);
+
+  assert.throws(
+    () => edits.editInvoiceDetails(sale, { customerId: other }, OWNER as number),
+    /voided/,
+  );
+});
