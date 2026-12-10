@@ -21,14 +21,30 @@ export function SubmitButton({
   children,
   className = "btn-primary",
   pendingText,
+  name,
+  value,
+  title,
 }: {
   children: React.ReactNode;
   className?: string;
   pendingText?: string;
+  /** Submitted with the form, so the action can tell which button was pressed. */
+  name?: string;
+  value?: string;
+  title?: string;
 }) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" className={className} disabled={pending} aria-busy={pending} data-pending={pending}>
+    <button
+      type="submit"
+      name={name}
+      value={value}
+      title={title}
+      className={className}
+      disabled={pending}
+      aria-busy={pending}
+      data-pending={pending}
+    >
       {pending ? (
         <>
           <Spinner />

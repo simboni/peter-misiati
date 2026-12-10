@@ -177,6 +177,45 @@ export function InvoiceEditor({
   const titleRef = useRef<HTMLInputElement>(null);
   const mod = useModKey();
 
+  /**
+   * Enter moves to the next field. It does NOT submit.
+   *
+   * A form with a submit button submits on Enter from any single-line input —
+   * that is plain HTML, and it meant typing an item name and pressing Enter
+   * filed the whole half-written invoice as a draft. It is the likeliest
+   * source of the abandoned drafts sitting in production, and it is a
+   * miserable thing to discover by accident.
+   *
+   * Textareas keep Enter as a newline (the description field says so), a
+   * focused button still works, and deliberate saving is the bar at the
+   * bottom or the advertised modifier+Enter.
+   */
+  const onFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey) return;
+    const el = e.target as HTMLElement | null;
+    if (!el || el.tagName !== "INPUT") return;
+    const input = el as HTMLInputElement;
+    if (["submit", "button", "reset", "checkbox", "radio"].includes(input.type)) return;
+
+    e.preventDefault();
+
+    // Behave like Tab, so Enter keeps its "I'm done with this field" meaning.
+    const form = formRef.current;
+    if (!form) return;
+    const fields = Array.from(
+      form.querySelectorAll<HTMLElement>("input, select, textarea"),
+    ).filter(
+      (f) =>
+        !(f as HTMLInputElement).disabled &&
+        (f as HTMLInputElement).type !== "hidden" &&
+        f.offsetParent !== null,
+    );
+    const i = fields.indexOf(input);
+    const next = i >= 0 ? fields[i + (e.shiftKey ? -1 : 1)] : undefined;
+    next?.focus();
+    if (next instanceof HTMLInputElement) next.select();
+  };
+
   // ---------------------------------------------------------------- drafts --
   // Everything typed here lived only in React state, so a dropped network took
   // the whole document with it. Now every change is mirrored to this device.
@@ -378,8 +417,9 @@ export function InvoiceEditor({
     <form
       ref={formRef}
       action={formAction}
+      onKeyDown={onFormKeyDown}
       onSubmit={() => setSubmitted(true)}
-      className="pb-24 lg:pb-0"
+      className="pb-40 sm:pb-36"
     >
       {/* Unsaved work found on this device, for a document that already
           exists. Never applied without a click — the stored version may be
@@ -717,27 +757,85 @@ export function InvoiceEditor({
               )}
             </dl>
             {state.error && <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{state.error}</p>}
-            <div className="mt-5 space-y-2">
-              <SubmitButton className="btn-primary w-full py-2.5">
-                {invoice ? `Save ${noun.toLowerCase()}` : `Create ${noun.toLowerCase()}`}
-              </SubmitButton>
-              <Link href={backHref} className="btn-ghost w-full py-2.5">Cancel</Link>
-            </div>
+            {/* Saving lives in the bar at the bottom of the screen, which is
+                always visible. A second set of buttons up here only raised the
+                question of whether the two did the same thing. */}
+            <p className="mt-5 text-xs text-muted">
+              Save using the bar at the bottom of the screen.
+            </p>
+            <Link href={backHref} className="btn-ghost mt-3 w-full py-2.5">Cancel</Link>
           </div>
         </aside>
       </div>
 
-      {/* ---------------- Mobile sticky action bar ---------------- */}
-      <div className="editor-actionbar fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 p-3 backdrop-blur lg:hidden">
-        {state.error && <p className="mb-2 rounded-lg bg-red-50 px-3 py-1.5 text-xs text-red-700">{state.error}</p>}
-        <div className="flex items-center gap-3">
+      {/* ---------------- Save bar ----------------
+          Always on screen, at every size. Saving used to be a button in a
+          sidebar card that scrolled away on a long invoice, and a second one
+          in a bar that only appeared on phones — so on a desktop with twenty
+          line items there was no visible way to save at all. One bar, always
+          there, saying plainly what each button does and how to do it from
+          the keyboard. */}
+      <div className="editor-actionbar fixed inset-x-0 bottom-0 z-30 border-t-2 border-brand-100 bg-surface/95 shadow-[0_-4px_20px_-8px_rgba(0,0,0,0.18)] backdrop-blur">
+        {state.error && (
+          <p className="mx-3 mt-2 rounded-lg bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700">{state.error}</p>
+        )}
+        {/* Stacked on a phone, side by side from sm: up. Sharing one row on a
+            390px screen squeezed the total to "KES 2,50…", and the amount is
+            the single most important thing in this bar. */}
+        <div className="mx-auto flex max-w-5xl flex-col gap-2 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:px-5">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] uppercase tracking-wide text-muted">Total</p>
-            <p className="truncate text-lg font-extrabold tabular-nums text-ink">{money(totals.total)}</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+              {noun} total
+            </p>
+            <p className="truncate text-xl font-extrabold tabular-nums text-ink sm:text-2xl">
+              {money(totals.total)}
+            </p>
+            {/* The save state, in the one place the eye is already going. */}
+            {/* One line, never wrapping: on a phone this sits beside the
+                buttons and a three-line status pushed them off-centre. */}
+            <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted">
+              <span
+                className={`inline-block h-1.5 w-1.5 flex-none rounded-full ${
+                  savedAt && !submitted ? "bg-amber-500" : "bg-slate-300"
+                }`}
+              />
+              <span className="truncate">
+                {savedAt && !submitted ? "Not saved yet" : "Nothing to save yet"}
+                <span className="hidden sm:inline">
+                  {savedAt && !submitted ? " — kept safe on this device" : ""}
+                </span>
+              </span>
+            </p>
           </div>
-          <SubmitButton className="btn-primary px-6 py-3">
-            {invoice ? "Save" : `Create ${noun.toLowerCase()}`}
-          </SubmitButton>
+
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-none">
+            <SubmitButton
+              name="intent"
+              value="draft"
+              title="Save and come back to it later"
+              className="flex-1 justify-center rounded-xl border border-line bg-surface px-4 py-3 text-sm font-bold text-ink transition-transform active:scale-95 sm:flex-none"
+              pendingText="Saving…"
+            >
+              Save draft
+            </SubmitButton>
+            <SubmitButton
+              name="intent"
+              value="send"
+              title="Save, then send it to your client"
+              className="btn-primary flex-1 justify-center rounded-xl px-5 py-3 text-sm font-bold sm:flex-none"
+              pendingText="Saving…"
+            >
+              Save &amp; send →
+            </SubmitButton>
+          </div>
+
+          {/* The shortcut, spelled out rather than hidden in a tooltip. */}
+          <p className="hidden w-full items-center justify-end gap-1.5 text-[11px] text-muted sm:flex">
+            or press
+            <kbd className="rounded border border-line px-1.5 py-0.5 font-sans text-[10px] font-bold text-ink">{mod}</kbd>
+            <kbd className="rounded border border-line px-1.5 py-0.5 font-sans text-[10px] font-bold text-ink">↵</kbd>
+            to save at any time
+          </p>
         </div>
       </div>
     </form>

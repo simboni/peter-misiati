@@ -199,7 +199,12 @@ export async function saveInvoiceAction(_prev: FormState, fd: FormData): Promise
 
   revalidatePath("/invoices");
   revalidatePath("/quotations");
-  redirect(`/${type === "quotation" ? "quotations" : "invoices"}/${invoiceId}`);
+  // "Save & send" lands on the document with the sending options called out,
+  // rather than leaving the vendor to find them. The audit found 7 drafts that
+  // had sat unsent for months; saving and sending should feel like one motion.
+  const intent = String(fd.get("intent") ?? "");
+  const path = `/${type === "quotation" ? "quotations" : "invoices"}/${invoiceId}`;
+  redirect(intent === "send" ? `${path}?send=1` : path);
 }
 
 export async function setInvoiceStatusAction(fd: FormData): Promise<void> {

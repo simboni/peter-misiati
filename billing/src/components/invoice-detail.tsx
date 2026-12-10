@@ -33,6 +33,7 @@ export function InvoiceDetail({
   error,
   sent,
   paidToken,
+  justSaved,
   pdfEnabled,
   pro,
   issuer,
@@ -45,6 +46,8 @@ export function InvoiceDetail({
   sent?: boolean;
   /** Share token of a receipt just created, from ?paid=… */
   paidToken?: string;
+  /** Arrived here from "Save & send", so lead with sending. */
+  justSaved?: boolean;
   pdfEnabled?: boolean;
   pro?: boolean;
   issuer: PdfIssuer;
@@ -136,6 +139,39 @@ export function InvoiceDetail({
         <p className="rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-700">
           Emailed to {client?.email ?? "the client"}.
         </p>
+      )}
+
+      {/* Saved via "Save & send": name the next step instead of leaving the
+          vendor to find the share buttons. Seven drafts sat unsent for months
+          in production; the gap between saving and sending is where invoices
+          go to die. */}
+      {justSaved && (
+        <div className="card border-brand-200 bg-brand-50 p-4">
+          <p className="text-sm font-semibold text-brand-900">
+            Saved. Now send it to {client?.name ?? "your client"}.
+          </p>
+          <p className="mt-0.5 text-xs text-brand-800">
+            Until you send it this stays a draft, and nobody is expecting to pay it.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {client?.phone && (
+              <WhatsAppShareButton
+                path={`/d/${invoice.shareToken}`}
+                label={`${isQuote ? "Quotation" : "Invoice"} ${invoice.number}`}
+                phone={client.phone}
+                amountText={formatMoney(invoice.total, cur)}
+                size="sm"
+              />
+            )}
+            <Link
+              href={`/d/${invoice.shareToken}`}
+              target="_blank"
+              className="rounded-lg border border-brand-300 bg-surface px-3 py-1.5 text-xs font-bold text-brand-800"
+            >
+              Preview what they&apos;ll see
+            </Link>
+          </div>
+        </div>
       )}
 
       {/* Payment recorded. Previously this view was never reached: the action
