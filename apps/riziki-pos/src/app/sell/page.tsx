@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
-import { currentUser, requireUser } from "@/lib/auth";
+import { currentUser, requireUser, can } from "@/lib/auth";
 import { markSrc } from "@/lib/brand";
 import { all, audit } from "@/lib/db";
 import {
@@ -13,6 +13,7 @@ import {
   SaleError,
 } from "@/lib/sales";
 import { mixFor, listFormulas } from "@/lib/production";
+import { recipeCost } from "@/lib/recipe-cost";
 import { getPrintSettings, receiptFromInvoice } from "@/lib/print-settings";
 import { getInvoice } from "@/lib/credit";
 import { formatKes } from "@/lib/units";
@@ -200,10 +201,32 @@ async function lastOrderAction(customerId: number): Promise<RepeatOrder | null> 
 async function mixAction(versionId: number, targetMilli: number): Promise<MixOffer | null> {
   "use server";
 
-  await requireUser();
+  const user = await requireUser();
   if (!Number.isFinite(targetMilli) || targetMilli <= 0) return null;
 
   const mix = mixFor(versionId, Math.round(targetMilli));
+
+  /*
+    The buying side, for whoever is allowed to see it.
+
+    `recipeCost` is built on the same `mixFor` call this panel bills from, so
+    the cost is against the very drum the sale would weigh out of — costing
+    against a different row would give a margin nobody could reproduce.
+
+    Keyed by item so a recipe that reaches for the same chemical twice cannot
+    line the two lists up wrongly.
+  */
+  const seesCost = can(user, "cost");
+  const costOf = new Map<number, number>();
+  let totalCostCents: number | undefined;
+  if (seesCost) {
+    const costed = recipeCost(versionId, Math.round(targetMilli));
+    for (const i of costed.ingredients) {
+      if (i.itemId !== null) costOf.set(i.itemId, i.costCents);
+    }
+    totalCostCents = costed.totalCents;
+  }
+
   return {
     versionId: mix.versionId,
     formulaName: mix.formulaName,
@@ -212,6 +235,7 @@ async function mixAction(versionId: number, targetMilli: number): Promise<MixOff
     totalCents: mix.totalCents,
     sellable: mix.sellable,
     possibleMilli: mix.possibleMilli,
+    totalCostCents,
     ingredients: mix.ingredients.map((i) => ({
       itemId: i.itemId,
       chemicalName: i.chemicalName,
@@ -224,6 +248,7 @@ async function mixAction(versionId: number, targetMilli: number): Promise<MixOff
       legacyPackPriced: i.legacyPackPriced,
       unpriced: i.unpriced,
       short: i.short,
+      costCents: i.itemId !== null ? costOf.get(i.itemId) : undefined,
     })),
   };
 }

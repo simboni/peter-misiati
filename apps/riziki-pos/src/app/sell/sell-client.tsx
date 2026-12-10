@@ -208,6 +208,19 @@ export interface MixOffer {
   sellable: boolean;
   /** The biggest batch the store could supply today. Zero when nothing fixes it. */
   possibleMilli: number;
+  /*
+    WHAT THE SHOP PAID, beside what it is charging.
+
+    The money on this panel is the customer's: it is the till, and the till
+    bills at the selling price. But the owner quoting a mix is deciding
+    something the customer's figure cannot tell him — whether twenty litres
+    at 608 is worth doing — and he was being handed one number and asked to
+    remember the other seven.
+
+    Sent only to somebody allowed to see cost, and absent rather than zero
+    for everyone else, so an attendant's screen cannot be made to show it.
+  */
+  totalCostCents?: number;
   ingredients: Array<{
     itemId: number | null;
     chemicalName: string;
@@ -224,6 +237,8 @@ export interface MixOffer {
     unpriced: boolean;
     /** Priced, but there is not enough of it in the store. */
     short: boolean;
+    /** What this much of it cost the shop. Owner-only; absent otherwise. */
+    costCents?: number;
   }>;
 }
 
@@ -2565,6 +2580,14 @@ export default function SellClient({
                   <div key={ing.chemicalName} className="flex items-baseline gap-2 py-1.5">
                     <span className="min-w-0 flex-1 truncate text-[13px] font-bold">
                       {ing.chemicalName}
+                      {/* The buying price, under the name, where it reads as a
+                          note about this chemical rather than as a second
+                          figure competing with the one being charged. */}
+                      {ing.costCents !== undefined && ing.costCents > 0 ? (
+                        <span className="block text-[11px] font-semibold text-muted tnum">
+                          cost {formatKes(ing.costCents)}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="shrink-0 text-[12px] font-semibold text-muted tnum">
                       {formatQty(ing.qtyMilli, ing.unit)}
@@ -2599,6 +2622,43 @@ export default function SellClient({
                 </span>
                 <span className="text-base font-extrabold tnum">{formatKes(mixOffer.totalCents)}</span>
               </div>
+
+              {/*
+                WHAT THE SHOP MAKES ON IT, said once, in the words a shop uses.
+
+                The margin is of the price, not of the cost: "we make 45% on
+                it" is how this is talked about at the counter, and marking up
+                82% on cost is the same number said in a way that invites the
+                wrong comparison.
+
+                A mix that would be sold at a loss is not a rounding error —
+                it is the thing this line exists to catch — so it is coloured
+                and it says so outright.
+              */}
+              {mixOffer.totalCostCents !== undefined && mixOffer.totalCostCents > 0 ? (
+                <div className="mt-1 flex items-baseline justify-between text-[11px]">
+                  <span className="font-semibold text-muted">
+                    Costs the shop{" "}
+                    <span className="tnum">{formatKes(mixOffer.totalCostCents)}</span>
+                  </span>
+                  <span
+                    className={`font-bold tnum ${
+                      mixOffer.totalCents - mixOffer.totalCostCents < 0 ? "text-bad" : "text-good"
+                    }`}
+                  >
+                    {mixOffer.totalCents - mixOffer.totalCostCents < 0
+                      ? `${formatKes(mixOffer.totalCostCents - mixOffer.totalCents)} out of pocket`
+                      : `${formatKes(mixOffer.totalCents - mixOffer.totalCostCents)} made` +
+                        (mixOffer.totalCents > 0
+                          ? ` · ${Math.round(
+                              ((mixOffer.totalCents - mixOffer.totalCostCents) /
+                                mixOffer.totalCents) *
+                                100,
+                            )}%`
+                          : "")}
+                  </span>
+                </div>
+              ) : null}
 
               {/*
                 A refusal with an answer attached.
