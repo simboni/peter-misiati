@@ -876,15 +876,43 @@ function resolveLines(input: RecordSaleInput): ResolvedLine[] {
       throw new SaleError("bad_units", `How many ${item.unit_label}s of ${item.name}?`);
     }
 
+    /*
+      SOMETHING SOLD WHOLE IS STILL SOMETHING ON A SHELF.
+
+      This branch had no stock check at all. Everything weighed out of a drum
+      was gated above, and everything sold as a sealed container walked
+      straight past — so the shop's own rule under Settings held for half the
+      catalogue and was silently ignored for the other half. Set to "refuse
+      it", the till refused a scoop of Ungerol and sold five bags of salt off
+      a shelf holding two, which is how this was reported: the switch does not
+      work.
+
+      The same three lines as the weighed branch, against the same allowance,
+      so one rule now covers the whole catalogue. `claimed` carries the running
+      total across lines, because two lines of the same bag on one receipt are
+      two bites out of one shelf.
+    */
+    const qtyMilli = item.size_milli * line.units;
+    const takenPacked = (claimed.get(item.id) ?? 0) + qtyMilli;
+    const noPacked = refusal(
+      item.name,
+      item.canonical_unit,
+      stockOf(item.id),
+      allowanceOf(item, policy),
+      takenPacked,
+    );
+    if (noPacked) throw new SaleError("not_enough_stock", noPacked);
+    claimed.set(item.id, takenPacked);
+
     return {
       item,
       units: line.units,
       rateCents: 0,
       unitPriceCents: line.unitPriceCents,
-      qtyMilli: item.size_milli * line.units,
+      qtyMilli,
       lineTotalCents: line.unitPriceCents * line.units,
       listPriceCents,
-      costCents: Math.round((item.cost_cents * item.size_milli * line.units) / MILLI),
+      costCents: Math.round((item.cost_cents * qtyMilli) / MILLI),
       formulaVersionId,
       bundleId: null,
       nameSnapshot: item.name,

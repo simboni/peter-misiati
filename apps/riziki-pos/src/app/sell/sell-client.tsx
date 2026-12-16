@@ -1188,23 +1188,31 @@ export default function SellClient({
   /*
     Two different sentences about a short shelf.
 
-    `oversold` is anything on the bill that the shelf cannot cover. It has never
-    stopped a sale of a packed thing — the customer is holding the bottle — and
-    it does not now.
+    `oversold` is anything on the bill that the shelf cannot cover, and on its
+    own it only warns: the count will go negative and a stock take will sort it.
 
-    `overdrawn` is the harder case: a weighed chemical the till used to refuse
-    outright. It still refuses, but only past what the owner has said may be
-    fetched from next door. Inside that allowance the sale goes through and the
-    count goes negative, which is the record of what is owed.
+    `overdrawn` is past what the owner said may be fetched from next door. That
+    one stops the sale.
+
+    THIS USED TO ASK `basis === "unit"`, so it only ever looked at weighed
+    chemicals. The reasoning was that a customer standing there holding a
+    bottle is not an argument the till should win. True enough — but the shop
+    has a switch for exactly this under Users & settings, and while that switch
+    said "refuse it", the counter went on selling sealed bags off an empty
+    shelf and told the attendant the sale was fine. The owner reported it as
+    the switch not working, which is what it was.
+
+    With the rule left on, which is how it ships, `oversellMilli` is null,
+    `roomOf` is infinite and nothing here catches anything: the common case is
+    untouched. This only bites once somebody has deliberately turned the rule
+    off or set a limit, which is the whole point of having set it.
   */
   const roomOf = (item: SellItem) =>
     item.oversellMilli === null
       ? Number.POSITIVE_INFINITY
       : Math.max(0, item.qtyMilli) + (item.oversellMilli ?? 0);
   const oversold = stocked.filter((x) => x.item.qtyMilli >= 0 && x.line.qtyMilli > x.item.qtyMilli);
-  const overdrawn = stocked.filter(
-    (x) => x.item.basis === "unit" && x.line.qtyMilli > roomOf(x.item),
-  );
+  const overdrawn = stocked.filter((x) => x.line.qtyMilli > roomOf(x.item));
   /** On the bill, past the shelf, but inside what may be fetched next door. */
   const borrowing = stocked.filter(
     (x) => x.line.qtyMilli > Math.max(0, x.item.qtyMilli) && x.line.qtyMilli <= roomOf(x.item),
@@ -1847,11 +1855,11 @@ export default function SellClient({
             <Alert tone="bad">
               <span className="font-bold">
                 There is not enough{" "}
-                {overdrawn.length === 1 ? overdrawn[0].item.name : "of some chemicals"} in the store.
+                {overdrawn.length === 1 ? overdrawn[0].item.name : "of some of this"} in the store.
               </span>{" "}
-              A quantity is weighed out of the drum, so this one cannot be sold until the delivery
-              is recorded — or, if the store really does have more than the book says, until a stock
-              take says so.
+              This shop is set not to sell past what the shelf holds, so it cannot go through until
+              the delivery is recorded — or, if the store really does have more than the book says,
+              until a stock take says so. The setting is under Users and settings.
             </Alert>
           </div>
         ) : borrowing.length ? (
@@ -2295,7 +2303,7 @@ export default function SellClient({
                 ? `, and ${formatQty(overdrawn[0].item.oversellMilli!, overdrawn[0].item.unit)} it may be sold short by. `
                 : ". ") +
               `Change the quantity, or record the delivery first.`
-            : `Some chemicals on this bill are short: ${overdrawn
+            : `Some things on this bill are short: ${overdrawn
                 .map((x) => x.item.name)
                 .join(", ")}. Change the quantities, or record the delivery first.`}
         </p>

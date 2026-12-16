@@ -355,3 +355,108 @@ test("a container bigger than the allowance says so, instead of blaming the shel
 
   setOversellPolicy({ all: true, capMilli: 0 }, OWNER);
 });
+
+/**
+ * THE SWITCH HAS TO MEAN THE SAME THING FOR THE WHOLE CATALOGUE.
+ *
+ * It did not. Everything weighed out of a drum was checked against the shop's
+ * rule; everything sold as a sealed container walked straight past, because
+ * that branch of the till had no stock check in it at all. Set to "refuse it",
+ * the counter refused a scoop of Ungerol and in the same breath sold five bags
+ * of salt off a shelf holding two.
+ *
+ * The owner did not report it as a missing check on packed goods. He reported
+ * it as the setting not working, which is exactly what it looks like from the
+ * floor when a rule holds for half the shelves.
+ */
+function packedItem(name: string, sizeMilli: number, onHandMilli: number): number {
+  run(
+    `INSERT INTO items (chemical_id, name, kind, canonical_unit, size_milli, unit_label,
+                        sellable, price_basis, price_cents, cost_cents)
+     VALUES (NULL, ?, 'bulk', 'kg', ?, 'bag', 1, 'pack', 100000, 60000)`,
+    name,
+    sizeMilli,
+  );
+  const id = get<{ id: number }>(`SELECT id FROM items WHERE name = ?`, name)!.id;
+  run(
+    `INSERT INTO stock_movements (item_id, delta_milli, reason, user_id) VALUES (?, ?, 'opening', ?)`,
+    id,
+    onHandMilli,
+    OWNER,
+  );
+  return id;
+}
+
+const sellBags = (itemId: number, bags: number, uuid: string) =>
+  recordSale({
+    clientUuid: uuid,
+    userId: OWNER,
+    tier: "retail",
+    lines: [{ itemId, units: bags, unitPriceCents: 100000 }],
+    tenders: [{ method: "cash", amountCents: 100000 * bags }],
+  });
+
+test("with the rule off, a sealed container is refused past the shelf", () => {
+  setOversellPolicy({ all: false, capMilli: 0 }, OWNER);
+  const salt = packedItem("SWITCH SALT A", 25_000, 50_000); // two 25 kg bags
+
+  assert.throws(
+    () => sellBags(salt, 5, "switch-a"),
+    (e: unknown) => e instanceof SaleError && e.code === "not_enough_stock",
+    "five bags off a shelf holding two must be refused, the same as a scoop would be",
+  );
+  assert.equal(stockOf(salt), 50_000, "and nothing moved");
+
+  // What IS there still sells.
+  sellBags(salt, 2, "switch-a-ok");
+  assert.equal(stockOf(salt), 0);
+});
+
+test("with the rule on, the same container sells and the shortfall is owed", () => {
+  setOversellPolicy({ all: true, capMilli: 0 }, OWNER);
+  const salt = packedItem("SWITCH SALT B", 25_000, 50_000);
+
+  sellBags(salt, 5, "switch-b");
+  assert.equal(stockOf(salt), -75_000, "three bags' worth is owed next door");
+});
+
+test("the shop's limit stops a packed sale at the same place a weighed one stops", () => {
+  // 50 kg of room past zero: two bags on the shelf plus two more is 100 kg,
+  // which is 50 past zero and allowed; a fifth bag is 75 past and is not.
+  setOversellPolicy({ all: true, capMilli: 50_000 }, OWNER);
+  const salt = packedItem("SWITCH SALT C", 25_000, 50_000);
+
+  sellBags(salt, 4, "switch-c-ok");
+  assert.equal(stockOf(salt), -50_000, "exactly the limit is allowed");
+
+  assert.throws(
+    () => sellBags(salt, 1, "switch-c-no"),
+    (e: unknown) => e instanceof SaleError && e.code === "not_enough_stock",
+    "one bag past the limit is refused",
+  );
+  assert.equal(stockOf(salt), -50_000, "and the ledger did not move");
+});
+
+test("two lines of the same bag on one receipt are counted together", () => {
+  setOversellPolicy({ all: false, capMilli: 0 }, OWNER);
+  const salt = packedItem("SWITCH SALT D", 25_000, 50_000);
+
+  assert.throws(
+    () =>
+      recordSale({
+        clientUuid: "switch-d",
+        userId: OWNER,
+        tier: "retail",
+        lines: [
+          { itemId: salt, units: 1, unitPriceCents: 100000 },
+          { itemId: salt, units: 2, unitPriceCents: 100000 },
+        ],
+        tenders: [{ method: "cash", amountCents: 300000 }],
+      }),
+    (e: unknown) => e instanceof SaleError && e.code === "not_enough_stock",
+    "one bag and then two more is three off a shelf holding two",
+  );
+  assert.equal(stockOf(salt), 50_000);
+
+  setOversellPolicy({ all: true, capMilli: 0 }, OWNER);
+});
