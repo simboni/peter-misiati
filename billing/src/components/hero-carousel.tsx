@@ -54,7 +54,7 @@ export function HeroCarousel({ cards }: { cards: HeroCard[] }) {
                   <p className="text-sm font-medium text-white/80">{c.label}</p>
                   <span className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold tracking-wide">{c.cur}</span>
                 </div>
-                <p className="mt-2 text-4xl font-extrabold tracking-tight tabular-nums sm:text-5xl lg:text-4xl xl:text-5xl">{c.amount}</p>
+                <p className="tp-amt mt-2 text-4xl font-extrabold tracking-tight tabular-nums sm:text-5xl lg:text-4xl xl:text-5xl">{c.amount}</p>
                 {(c.chips?.length || c.link) && (
                   <div className="mt-auto flex flex-wrap items-center gap-2 pt-4 text-xs">
                     {c.chips?.map((ch, j) => (

@@ -91,6 +91,21 @@ export function NativeAppChrome({
   const pathname = usePathname();
   const [sheet, setSheet] = useState<null | "create" | "more" | "notifications">(null);
 
+  // Hide amounts (the M-Pesa habit): remembered on this device only.
+  const [hideAmounts, setHideAmounts] = useState(false);
+  useEffect(() => setHideAmounts(document.documentElement.classList.contains("tp-hide-amounts")), []);
+  const toggleAmounts = () => {
+    const next = !hideAmounts;
+    setHideAmounts(next);
+    document.documentElement.classList.toggle("tp-hide-amounts", next);
+    try {
+      localStorage.setItem("tp.hideAmounts", next ? "1" : "0");
+    } catch {
+      /* private mode */
+    }
+    navigator.vibrate?.(10);
+  };
+
   // Any navigation closes an open sheet.
   useEffect(() => setSheet(null), [pathname]);
 
@@ -143,6 +158,20 @@ export function NativeAppChrome({
             <p className="truncate text-[18px] font-extrabold tracking-tight">{title}</p>
             <p className="truncate text-[11px] font-medium text-white/70">{orgName}</p>
           </div>
+          <button
+            onClick={toggleAmounts}
+            aria-label={hideAmounts ? "Show amounts" : "Hide amounts"}
+            aria-pressed={hideAmounts}
+            className="tp-press grid h-9 w-9 flex-none place-items-center rounded-full bg-white/15 text-white"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
+              {hideAmounts ? (
+                <path d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.9 5.1A9.8 9.8 0 0112 5c5 0 9 4.5 10 7-.4 1-1.2 2.3-2.4 3.5M6.2 6.2C4.2 7.6 2.7 9.6 2 12c1 2.5 5 7 10 7 1.6 0 3.1-.4 4.4-1.1" />
+              ) : (
+                <><path d="M2 12c1-2.5 5-7 10-7s9 4.5 10 7c-1 2.5-5 7-10 7S3 14.5 2 12z" /><circle cx="12" cy="12" r="3" /></>
+              )}
+            </svg>
+          </button>
           <button onClick={focusSearch} aria-label="Search" className="tp-press grid h-9 w-9 flex-none place-items-center rounded-full bg-white/15 text-white">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-[18px] w-[18px]">
               <circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" />
@@ -162,7 +191,7 @@ export function NativeAppChrome({
 
       {/* ---------------- Bottom tab bar ---------------- */}
       <nav
-        className="app-only app-chrome fixed inset-x-0 bottom-0 z-30 items-stretch justify-around border-t border-line bg-surface/95 backdrop-blur"
+        className="app-only app-chrome fixed inset-x-0 bottom-0 z-30 items-stretch justify-around border-t border-line bg-surface"
         style={{ height: "calc(var(--tp-tabbar-h) + var(--tp-safe-bottom))", paddingBottom: "var(--tp-safe-bottom)" }}
       >
         {TABS.map((t, i) => {

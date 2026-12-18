@@ -5,6 +5,8 @@ import Link from "next/link";
 import { formatMoney } from "@/server/money";
 import { SubmitButton } from "./submit-button";
 import { deleteExpenseAction } from "@/server/actions/expenses";
+import { PhoneList, PhoneRow, StatusChips } from "./phone-list";
+import { RowMenu, MenuIcon, MenuDelete, menuItem } from "./row-menu";
 
 type Row = {
   id: string;
@@ -48,7 +50,13 @@ export function ExpenseListView({ rows }: { rows: Row[] }) {
             </svg>
             <input className="input pl-9" placeholder="Search description, payee or category…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <select className="input sm:w-auto" value={cat} onChange={(e) => setCat(e.target.value)}>
+          <StatusChips
+            label="Filter by category"
+            options={[{ value: "all", label: "All" }, ...cats.map((c) => ({ value: c, label: c }))]}
+            value={cat}
+            onChange={setCat}
+          />
+          <select className="input hidden sm:block sm:w-auto" value={cat} onChange={(e) => setCat(e.target.value)}>
             <option value="all">All categories</option>
             {cats.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
@@ -60,37 +68,31 @@ export function ExpenseListView({ rows }: { rows: Row[] }) {
         <span>Total: <b className="text-ink tabular-nums">{formatMoney(total, cur)}</b></span>
       </div>
 
-      <div className="space-y-2.5 md:hidden">
+      <PhoneList empty={filtered.length === 0 && <div className="p-6 text-center text-sm text-muted">No expenses match your filters.</div>}>
         {filtered.map((r) => (
-          <div key={r.id} className="card p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="font-bold text-ink">{r.payee || "—"}</div>
-                <div className="truncate text-sm text-muted">{r.description}</div>
-                <div className="mt-1 flex items-center gap-2">
-                  <span className="text-xs text-muted">{r.date}</span>
-                  {r.category && r.category !== "—" ? (
-                    <span className="badge bg-slate-100 text-slate-600">{r.category}</span>
-                  ) : null}
-                </div>
-              </div>
-              <div className="flex flex-col items-end gap-1">
-                <div className="font-bold text-ink tabular-nums">{formatMoney(r.amount, r.currency)}</div>
-              </div>
-            </div>
-            <div className="mt-2 flex justify-end gap-1 border-t border-line pt-2">
-              <Link href={`/expenses/${r.id}/edit`} className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-canvas hover:text-ink">Edit</Link>
-              <form action={deleteExpenseAction} onSubmit={(e) => { if (!confirm("Delete this expense?")) e.preventDefault(); }}>
-                <input type="hidden" name="id" value={r.id} />
-                <SubmitButton className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-red-50 hover:text-red-600" pendingText="Deleting…">Delete</SubmitButton>
-              </form>
-            </div>
-          </div>
+          <PhoneRow
+            key={r.id}
+            href={`/expenses/${r.id}/edit`}
+            initial={r.payee || r.category || "?"}
+            tint="warn"
+            title={r.payee || r.description || "—"}
+            subtitle={<>{r.category && r.category !== "—" ? <>{r.category} · </> : null}{r.date}{r.payee && r.description ? <> · {r.description}</> : null}</>}
+            amount={<>− {formatMoney(r.amount, r.currency)}</>}
+            menu={
+              <RowMenu>
+                {(close) => (
+                  <>
+                    <Link href={`/expenses/${r.id}/edit`} className={menuItem} onClick={close}>
+                      <MenuIcon d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /> Edit
+                    </Link>
+                    <MenuDelete action={deleteExpenseAction} id={r.id} close={close} confirmText="Delete this expense?" />
+                  </>
+                )}
+              </RowMenu>
+            }
+          />
         ))}
-        {filtered.length === 0 && (
-          <div className="card p-6 text-center text-sm text-muted">No expenses match your filters.</div>
-        )}
-      </div>
+      </PhoneList>
 
       <div className="card hidden overflow-x-auto md:block">
         <table className="w-full min-w-[680px]">

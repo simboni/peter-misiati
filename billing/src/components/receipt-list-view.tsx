@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { formatMoney } from "@/server/money";
+import { PhoneList, PhoneRow, StatusChips } from "./phone-list";
+import { RowMenu, MenuIcon, menuItem } from "./row-menu";
 
 type Row = {
   id: string;
@@ -51,7 +53,13 @@ export function ReceiptListView({ rows }: { rows: Row[] }) {
             </svg>
             <input className="input pl-9" placeholder="Search receipt, client or invoice…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <select className="input sm:w-auto" value={method} onChange={(e) => setMethod(e.target.value)}>
+          <StatusChips
+            label="Filter by method"
+            options={[{ value: "all", label: "All" }, ...methods.map(([v, label]) => ({ value: v, label }))]}
+            value={method}
+            onChange={setMethod}
+          />
+          <select className="input hidden sm:block sm:w-auto" value={method} onChange={(e) => setMethod(e.target.value)}>
             <option value="all">All methods</option>
             {methods.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
           </select>
@@ -63,30 +71,37 @@ export function ReceiptListView({ rows }: { rows: Row[] }) {
         <span>Total received: <b className="text-ink tabular-nums">{formatMoney(total, cur)}</b></span>
       </div>
 
-      <div className="space-y-2.5 md:hidden">
+      <PhoneList empty={filtered.length === 0 && <div className="p-6 text-center text-sm text-muted">No receipts match your filters.</div>}>
         {filtered.map((r) => (
-          <div key={r.id} className="card p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="font-bold text-ink">{r.number}</p>
-                <p className="truncate text-sm text-muted">{r.client}</p>
-                <p className="mt-0.5 text-xs text-muted">{r.date}</p>
-              </div>
-              <div className="flex flex-col items-end gap-1">
-                <p className="font-bold text-ink tabular-nums">{formatMoney(r.amount, r.currency)}</p>
-                <span className="text-xs text-muted">{r.methodLabel}</span>
-              </div>
-            </div>
-            <div className="mt-2 flex justify-end gap-3 border-t border-line pt-2 text-sm">
-              {r.invoiceId ? <Link href={`/invoices/${r.invoiceId}`} className="text-brand-700 hover:underline">{r.invoiceNumber}</Link> : "—"}
-              <Link href={`/d/${r.shareToken}`} target="_blank" className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-canvas hover:text-ink">View</Link>
-            </div>
-          </div>
+          <PhoneRow
+            key={r.id}
+            href={`/d/${r.shareToken}`}
+            external
+            initial={r.client}
+            tint="good"
+            title={r.client || "—"}
+            subtitle={<>{r.number}{r.invoiceNumber ? <> · {r.invoiceNumber}</> : null} · {r.date}</>}
+            amount={<>+{formatMoney(r.amount, r.currency)}</>}
+            badge={<span className="text-[11px] font-medium text-muted">{r.methodLabel}</span>}
+            menu={
+              <RowMenu>
+                {(close) => (
+                  <>
+                    <a href={`/d/${r.shareToken}`} target="_blank" rel="noreferrer" className={menuItem} onClick={close}>
+                      <MenuIcon d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z M12 9a3 3 0 100 6 3 3 0 000-6z" /> View receipt
+                    </a>
+                    {r.invoiceId && (
+                      <Link href={`/invoices/${r.invoiceId}`} className={menuItem} onClick={close}>
+                        <MenuIcon d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6" /> Open {r.invoiceNumber}
+                      </Link>
+                    )}
+                  </>
+                )}
+              </RowMenu>
+            }
+          />
         ))}
-        {filtered.length === 0 && (
-          <div className="card p-6 text-center text-sm text-muted">No receipts match your filters.</div>
-        )}
-      </div>
+      </PhoneList>
 
       <div className="card hidden overflow-x-auto md:block">
         <table className="w-full min-w-[720px]">
