@@ -5,6 +5,7 @@ import Link from "next/link";
 import { formatMoney } from "@/server/money";
 import { StatusBadge } from "./status-badge";
 import { InvoiceRowActions } from "./invoice-row-actions";
+import { PhoneList, PhoneRow, StatusChips } from "./phone-list";
 
 type Row = {
   id: string;
@@ -48,7 +49,12 @@ export function QuotationListView({ rows }: { rows: Row[] }) {
             </svg>
             <input className="input pl-9" placeholder="Search number or client…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <select className="input sm:w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <StatusChips
+            options={[{ value: "all", label: "All" }, ...statuses.map((s) => ({ value: s, label: s }))]}
+            value={status}
+            onChange={setStatus}
+          />
+          <select className="input hidden sm:block sm:w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="all">All statuses</option>
             {statuses.map((s) => <option key={s} value={s} className="capitalize">{s}</option>)}
           </select>
@@ -62,29 +68,21 @@ export function QuotationListView({ rows }: { rows: Row[] }) {
 
       <div className="px-1 text-xs text-muted">Showing {filtered.length} of {rows.length}</div>
 
-      <div className="space-y-2.5 md:hidden">
+      <PhoneList empty={filtered.length === 0 && <div className="p-6 text-center text-sm text-muted">No quotations match your filters.</div>}>
         {filtered.map((r) => (
-          <div key={r.id} className="card p-4">
-            <div className="flex items-start justify-between gap-3">
-              <Link href={`/quotations/${r.id}`} className="min-w-0 flex-1">
-                <p className="font-bold text-ink">{r.number}</p>
-                <p className="truncate text-sm text-muted">{r.client}</p>
-                <p className="mt-0.5 text-xs text-muted">{r.date}</p>
-              </Link>
-              <div className="flex flex-col items-end gap-1">
-                <p className="font-bold text-ink tabular-nums">{formatMoney(r.total, r.currency)}</p>
-                <StatusBadge status={r.status} />
-              </div>
-            </div>
-            <div className="mt-2 flex justify-end border-t border-line pt-2">
-              <InvoiceRowActions id={r.id} shareToken={r.shareToken} canPay={false} kind="quotation" label={r.number} />
-            </div>
-          </div>
+          <PhoneRow
+            key={r.id}
+            href={`/quotations/${r.id}`}
+            initial={r.client}
+            tint={r.status === "accepted" || r.status === "converted" ? "good" : r.status === "declined" || r.status === "expired" ? "bad" : r.status === "draft" ? "none" : "info"}
+            title={r.client || "No client"}
+            subtitle={<>{r.number} · {r.date}</>}
+            amount={formatMoney(r.total, r.currency)}
+            badge={<StatusBadge status={r.status} />}
+            menu={<InvoiceRowActions id={r.id} shareToken={r.shareToken} canPay={false} kind="quotation" label={r.number} />}
+          />
         ))}
-        {filtered.length === 0 && (
-          <div className="card p-6 text-center text-sm text-muted">No quotations match your filters.</div>
-        )}
-      </div>
+      </PhoneList>
 
       <div className="card overflow-x-auto hidden md:block">
         <table className="w-full min-w-[640px]">

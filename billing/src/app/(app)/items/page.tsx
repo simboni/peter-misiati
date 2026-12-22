@@ -4,6 +4,7 @@ import { requireOrg, getOrgProfile } from "@/server/org";
 import { schema } from "@/server/db";
 import { PageHeader, EmptyState } from "@/components/page-header";
 import { formatMoney, formatRate } from "@/server/money";
+import { PhoneList, PhoneRow } from "@/components/phone-list";
 
 export const metadata = { title: "Items & Services" };
 
@@ -34,7 +35,21 @@ export default async function ItemsPage() {
           action={{ href: "/items/new", label: "Add item" }}
         />
       ) : (
-        <div className="card overflow-x-auto">
+        <>
+        <PhoneList>
+          {items.map((it) => (
+            <PhoneRow
+              key={it.id}
+              href={`/items/${it.id}`}
+              initial={it.name}
+              tint={it.active ? (it.kind === "service" ? "info" : "brand") : "none"}
+              title={it.name}
+              subtitle={<><span className="capitalize">{it.kind}</span> · per {it.unit} · VAT {formatRate(it.taxRateBps)}%{!it.active && " · inactive"}</>}
+              amount={formatMoney(it.unitPrice, cur)}
+            />
+          ))}
+        </PhoneList>
+        <div className="card hidden overflow-x-auto md:block">
           <table className="w-full">
             <thead className="border-b border-line">
               <tr>
@@ -71,6 +86,7 @@ export default async function ItemsPage() {
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

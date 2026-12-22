@@ -66,6 +66,8 @@ export default async function DashboardPage() {
     recent,
     topClients,
     noData,
+    attention,
+    flow,
   } = d;
 
   // Whole-shilling formatting for the compact stat chips (no cents, so the
@@ -102,173 +104,188 @@ export default async function DashboardPage() {
     },
   ];
 
-  // Three jobs, not three more numbers. The cards above already show
-  // "Received this month" and "Net this month"; this row used to repeat them,
-  // so it cost space and told you nothing you had not just read.
-  const chips = [
-    {
-      label: "To send",
-      sub: draftCount === 1 ? "draft invoice" : "draft invoices",
-      value: draftCount,
-      href: "/invoices?status=draft",
-      tone: draftCount > 0 ? ("ink" as const) : ("muted" as const),
-    },
-    {
-      label: "To chase",
-      sub: overdueCount === 1 ? "overdue invoice" : "overdue invoices",
-      value: overdueCount,
-      href: "/reminders",
-      tone: overdueCount > 0 ? ("danger" as const) : ("muted" as const),
-    },
-    {
-      label: "Unpaid",
-      sub: openCount === 1 ? "invoice owing" : "invoices owing",
-      value: openCount,
-      href: "/invoices?status=unpaid",
-      tone: openCount > 0 ? ("accent" as const) : ("muted" as const),
-    },
-  ];
-
-  const actions: { href: string; label: string; icon: keyof typeof ICN; primary?: boolean }[] = [
+  const quick: { href: string; label: string; icon: keyof typeof ICN; primary?: boolean }[] = [
     { href: "/invoices/new", label: "Invoice", icon: "invoice", primary: true },
-    { href: "/quotations/new", label: "Quotation", icon: "quote" },
-    { href: "/clients/new", label: "Client", icon: "users" },
-    { href: "/expenses/new", label: "Expense", icon: "wallet" },
-    { href: "/delivery-notes/new", label: "Delivery", icon: "truck" },
-    { href: "/items/new", label: "Item", icon: "box" },
-    { href: "/receipts", label: "Receipts", icon: "receipt" },
-    { href: "/reports", label: "Reports", icon: "chart" },
+    { href: "/invoices?status=unpaid", label: "Get paid", icon: "wallet" },
+    { href: "/quotations/new", label: "Quote", icon: "quote" },
+    { href: "/expenses/new", label: "Expense", icon: "receipt" },
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Greeting + swipeable money cards */}
       <p className="px-1 text-sm font-medium text-muted">{greeting} 👋</p>
       <HeroCarousel cards={heroCards} />
 
-      {/* Needs chasing — the one thing on this page that is a job, not a figure. */}
-      {chase.needsYou > 0 && (
-        <Link
-          href="/reminders"
-          className="card flex items-center gap-3 border-amber-200 bg-amber-50 p-4 transition-transform active:scale-[0.99]"
-        >
-          <span className="grid h-10 w-10 flex-none place-items-center rounded-xl bg-amber-100 text-amber-700">
-            <DIcon d={ICN.bell} className="h-5 w-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-bold text-amber-900">
-              {chase.needsYou} invoice{chase.needsYou === 1 ? "" : "s"} need{chase.needsYou === 1 ? "s" : ""} chasing
-            </span>
-            <span className="block truncate text-xs text-amber-800">
-              {chase.overdue > 0
-                ? `${chase.overdue} overdue · ${whole(chase.owed)} outstanding`
-                : `${whole(chase.owed)} outstanding`}
-            </span>
-          </span>
-          <span className="flex-none text-xs font-semibold text-amber-900">Open queue →</span>
-        </Link>
-      )}
-
-      {/* Quick stat chips */}
-      <div className="grid grid-cols-3 gap-3">
-        {chips.map((c) => (
-          <Link key={c.label} href={c.href} className="card p-3.5 transition-transform active:scale-[0.98]">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{c.label}</p>
-            <p
-              className={`mt-1 truncate text-[22px] font-bold tabular-nums ${
-                c.tone === "accent" ? "text-brand-700" : c.tone === "danger" ? "text-red-600" : c.tone === "muted" ? "text-muted" : "text-ink"
+      {/* Quick actions: the four jobs people open the app for. */}
+      <section className="grid grid-cols-4 gap-2 lg:max-w-lg">
+        {quick.map((a) => (
+          <Link key={a.label} href={a.href} className="tp-press group flex flex-col items-center gap-1.5 rounded-2xl py-1">
+            <span
+              className={`grid h-14 w-14 place-items-center rounded-[18px] transition-transform group-active:scale-90 ${
+                a.primary ? "bg-brand-600 text-white shadow-[0_8px_18px_-8px_rgba(5,150,105,0.8)]" : "border border-line bg-surface text-brand-700"
               }`}
             >
-              {c.value}
-            </p>
-            <p className="text-[11px] text-muted">{c.sub}</p>
+              <DIcon d={ICN[a.icon]} />
+            </span>
+            <span className="text-center text-[12px] font-semibold leading-tight text-ink">{a.label}</span>
           </Link>
         ))}
-      </div>
-
-      {/* Quick actions */}
-      <section>
-        <h2 className="mb-3 text-sm font-bold text-ink">What would you like to do?</h2>
-        <div className="grid grid-cols-4 gap-x-2 gap-y-4 sm:grid-cols-8">
-          {actions.map((a) => (
-            <Link key={a.href} href={a.href} className="group flex flex-col items-center gap-2">
-              <span
-                className={`grid h-14 w-14 place-items-center rounded-2xl transition-transform group-active:scale-90 ${
-                  a.primary ? "bg-brand-600 text-white shadow-sm" : "bg-brand-50 text-brand-700"
-                }`}
-              >
-                <DIcon d={ICN[a.icon]} />
-              </span>
-              <span className="text-center text-[11px] font-medium leading-tight text-muted">{a.label}</span>
-            </Link>
-          ))}
-        </div>
       </section>
 
       {noData ? (
         <EmptyState
           title="Let’s get you started"
-          body="Add a client, then create your first invoice. Record the deposit and balance as they come in — receipts are generated automatically."
+          body="Add a client, then create your first invoice. It takes about 30 seconds, and receipts are made for you as payments come in."
           action={{ href: "/clients/new", label: "Add your first client" }}
         />
       ) : (
-        <Accordion
-          items={[
-            {
-              title: "Recent invoices",
-              meta: String(recent.length),
-              content:
-                recent.length === 0 ? (
-                  <p className="px-5 py-8 text-center text-sm text-muted">No invoices yet.</p>
-                ) : (
-                  <ul className="divide-y divide-line">
-                    {recent.map((r) => (
-                      <li key={r.id}>
-                        <Link
-                          href={`/invoices/${r.id}`}
-                          className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-canvas"
-                        >
-                          <span className="min-w-0">
-                            <span className="flex items-center gap-2">
-                              <span className="font-medium text-ink">{r.number}</span>
-                              <StatusBadge status={r.status} />
-                            </span>
-                            <span className="mt-0.5 block truncate text-sm text-muted">
-                              {r.clientName ?? "—"} · {fmtDate(r.issueDate)}
-                            </span>
+        <>
+          {/* Needs attention: the money that is late or due next, one tap from chasing it. */}
+          <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+          {attention.length > 0 && (
+            <section className="card overflow-hidden">
+              <header className="flex items-center justify-between px-4 pb-1 pt-4">
+                <h2 className="text-[15px] font-bold text-ink">Needs attention</h2>
+                <Link href="/reminders" className="text-xs font-semibold text-brand-700">
+                  {chase.needsYou > 0 ? `Chase queue · ${chase.needsYou}` : "Chase queue"} →
+                </Link>
+              </header>
+              <ul className="divide-y divide-line">
+                {attention.map((a) => {
+                  const late = a.daysOverdue !== null && a.daysOverdue > 0;
+                  const when =
+                    a.daysOverdue === null
+                      ? "No due date"
+                      : late
+                        ? `${a.daysOverdue} day${a.daysOverdue === 1 ? "" : "s"} overdue`
+                        : a.daysOverdue === 0
+                          ? "Due today"
+                          : `Due in ${-a.daysOverdue} day${a.daysOverdue === -1 ? "" : "s"}`;
+                  return (
+                    <li key={a.id}>
+                      <Link href={`/invoices/${a.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-canvas">
+                        <span className={`grid h-10 w-10 flex-none place-items-center rounded-full text-sm font-bold ${late ? "tp-tint-bad" : "tp-tint-warn"}`}>
+                          {(a.clientName ?? "?").trim().charAt(0).toUpperCase()}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[15px] font-semibold text-ink">{a.clientName ?? "—"}</span>
+                          <span className={`block text-xs font-medium ${late ? "tp-text-bad" : "tp-text-warn"}`}>
+                            {a.number} · {when}
                           </span>
-                          <span className="shrink-0 whitespace-nowrap font-semibold tabular-nums text-ink">
-                            {formatMoney(r.total, cur)}
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                ),
-            },
-            {
-              title: "Top clients",
-              meta: String(topClients.length),
-              bodyClassName: "p-5",
-              content:
-                topClients.length === 0 ? (
-                  <p className="text-sm text-muted">No data yet.</p>
-                ) : (
-                  <ul className="space-y-3">
-                    {topClients.map((c) => (
-                      <li key={c.id} className="flex items-center justify-between text-sm">
-                        <Link href={`/clients/${c.id}`} className="text-ink hover:text-brand-700">
-                          {c.name}
-                        </Link>
-                        <span className="tabular-nums font-medium text-ink">{formatMoney(c.total, cur)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ),
-            },
-          ]}
-        />
+                        </span>
+                        <span className="tp-amt flex-none text-[15px] font-bold tabular-nums text-ink">{whole(a.balanceDue)}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {/* Cash flow: invoiced vs collected, six months, drawn on the server (no chart library). */}
+          <CashFlow flow={flow} cur={cur} />
+          </div>
+
+          {/* Recent invoices */}
+          <section className="card overflow-hidden">
+            <header className="flex items-center justify-between px-4 pb-1 pt-4">
+              <h2 className="text-[15px] font-bold text-ink">Recent invoices</h2>
+              <Link href="/invoices" className="text-xs font-semibold text-brand-700">See all →</Link>
+            </header>
+            {recent.length === 0 ? (
+              <p className="px-4 py-8 text-center text-sm text-muted">No invoices yet.</p>
+            ) : (
+              <ul className="divide-y divide-line">
+                {recent.map((r) => (
+                  <li key={r.id}>
+                    <Link href={`/invoices/${r.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-canvas">
+                      <span className="grid h-10 w-10 flex-none place-items-center rounded-full tp-tint-brand text-sm font-bold">
+                        {(r.clientName ?? "?").trim().charAt(0).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-semibold text-ink">{r.clientName ?? "—"}</span>
+                        <span className="block text-xs text-muted">{r.number} · {fmtDate(r.issueDate)}</span>
+                      </span>
+                      <span className="flex flex-none flex-col items-end gap-1">
+                        <span className="tp-amt text-[15px] font-bold tabular-nums text-ink">{whole(r.total)}</span>
+                        <StatusBadge status={r.status} />
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {topClients.length > 0 && (
+            <Accordion
+              items={[
+                {
+                  title: "Top clients",
+                  meta: String(topClients.length),
+                  bodyClassName: "p-5",
+                  content: (
+                    <ul className="space-y-3">
+                      {topClients.map((c) => (
+                        <li key={c.id} className="flex items-center justify-between text-sm">
+                          <Link href={`/clients/${c.id}`} className="text-ink hover:text-brand-700">{c.name}</Link>
+                          <span className="tp-amt tabular-nums font-medium text-ink">{formatMoney(c.total, cur)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ),
+                },
+              ]}
+            />
+          )}
+        </>
       )}
     </div>
+  );
+}
+
+/** Six months of invoiced (light) vs collected (brand) as plain SVG bars. */
+function CashFlow({ flow, cur }: { flow: { key: string; label: string; invoiced: number; collected: number }[]; cur: string }) {
+  const max = Math.max(1, ...flow.flatMap((f) => [f.invoiced, f.collected]));
+  const thisMonth = flow[flow.length - 1];
+  const W = 320;
+  const H = 120;
+  const slot = W / flow.length;
+  const bw = Math.min(14, slot / 3.2);
+  const y = (v: number) => H - Math.max(v > 0 ? 3 : 0, (v / max) * H);
+  const compact = (v: number) => {
+    const k = v / 100;
+    return k >= 1_000_000 ? `${(k / 1_000_000).toFixed(1)}M` : k >= 1000 ? `${Math.round(k / 1000)}K` : String(Math.round(k));
+  };
+  return (
+    <section className="card p-4">
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[15px] font-bold text-ink">Cash flow</h2>
+          <p className="text-xs text-muted">Last 6 months</p>
+        </div>
+        <div className="text-right">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Collected in {thisMonth.label}</p>
+          <p className="tp-amt text-lg font-bold tabular-nums text-ink">{cur} {compact(thisMonth.collected)}</p>
+        </div>
+      </header>
+      <svg viewBox={`0 0 ${W} ${H + 22}`} className="mt-3 max-h-56 w-full" role="img" aria-label={`Invoiced and collected per month, last 6 months. This month collected ${cur} ${compact(thisMonth.collected)}.`}>
+        {flow.map((f, i) => {
+          const x = i * slot + slot / 2;
+          return (
+            <g key={f.key}>
+              <rect x={x - bw - 1.5} y={y(f.invoiced)} width={bw} height={H - y(f.invoiced)} rx={4} className="fill-brand-100" />
+              <rect x={x + 1.5} y={y(f.collected)} width={bw} height={H - y(f.collected)} rx={4} className="fill-brand-600" />
+              <text x={x} y={H + 16} textAnchor="middle" className={`fill-current text-[10px] ${i === flow.length - 1 ? "font-bold text-ink" : "text-muted"}`}>{f.label}</text>
+            </g>
+          );
+        })}
+      </svg>
+      <div className="mt-2 flex gap-4 text-xs text-muted">
+        <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-brand-100" /> Invoiced</span>
+        <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-brand-600" /> Collected</span>
+      </div>
+    </section>
   );
 }

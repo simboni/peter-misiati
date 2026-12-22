@@ -61,12 +61,13 @@ export default function RootLayout({
               "try{var t=localStorage.getItem('tp:theme');if(t&&t!=='light')document.documentElement.setAttribute('data-theme',t);var d=localStorage.getItem('tp:density');if(d==='compact')document.documentElement.setAttribute('data-density',d);}catch(e){}",
           }}
         />
-        {/* Inside the native app, mark the document early so the bottom-tab app
-            chrome paints immediately (no flash of the website layout). */}
+        {/* Mark the document before first paint: data-app="native" inside the
+            installed app, and data-shell="app" there AND on phone-sized screens,
+            so phones get the bottom-tab app chrome (docs/mobile-flagship.md). */}
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "try{var C=window.Capacitor;if(C&&C.isNativePlatform&&C.isNativePlatform())document.documentElement.setAttribute('data-app','native');}catch(e){}",
+              "try{var d=document.documentElement,C=window.Capacitor,n=!!(C&&C.isNativePlatform&&C.isNativePlatform());if(n)d.setAttribute('data-app','native');var m=window.matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)'),f=function(){d.setAttribute('data-shell',n||m.matches?'app':'web')};f();if(m.addEventListener)m.addEventListener('change',f);try{if(localStorage.getItem('tp.hideAmounts')==='1')d.classList.add('tp-hide-amounts')}catch(e){}}catch(e){}",
           }}
         />
         {/* Self-heal after a deploy: if the app opens with a stale bundle and a

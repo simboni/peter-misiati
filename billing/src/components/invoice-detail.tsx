@@ -13,6 +13,7 @@ import { deletePaymentAction } from "@/server/actions/payments";
 import { EmailPdfButton } from "./email-pdf-button";
 import { WhatsAppShareButton } from "./whatsapp-share-button";
 import { supportEmail } from "@/lib/flags";
+import { PaidCelebration } from "./paid-celebration";
 import type { PdfIssuer } from "@/lib/invoice-pdf";
 import type { Invoice, InvoiceLine, Client, Payment } from "@/server/db/schema";
 
@@ -59,10 +60,73 @@ export function InvoiceDetail({
   const base = isQuote ? "quotations" : "invoices";
   const depositMet = invoice.amountPaid >= invoice.depositAmount && invoice.depositAmount > 0;
   const noun = isQuote ? "quotation" : "invoice";
+  // Phone hero + timeline. Display only: the figures come from the ledger.
+  const now = Date.now();
+  const dueMs = invoice.dueDate ? new Date(invoice.dueDate).getTime() : null;
+  const dayDiff = dueMs == null ? null : Math.round((dueMs - now) / 86_400_000);
+  const settled = invoice.amountPaid + invoice.creditedAmount;
+  const pct = invoice.total > 0 ? Math.min(100, Math.round((settled / invoice.total) * 100)) : 0;
+  const open = !isQuote && invoice.status !== "void" && invoice.status !== "draft" && invoice.balanceDue > 0;
+  const lastPayment = payments.length ? [...payments].sort((a, b) => +new Date(b.paidAt) - +new Date(a.paidAt))[0] : null;
+  const dueLine =
+    isQuote || invoice.status === "void"
+      ? null
+      : invoice.balanceDue <= 0
+        ? "Paid in full"
+        : dayDiff == null
+          ? "No due date"
+          : dayDiff < 0
+            ? `${-dayDiff} day${dayDiff === -1 ? "" : "s"} overdue`
+            : dayDiff === 0
+              ? "Due today"
+              : `Due in ${dayDiff} day${dayDiff === 1 ? "" : "s"}`;
+  const label = `${isQuote ? "Quotation" : "Invoice"} ${invoice.number}`;
   const mailto = `mailto:${supportEmail()}?subject=${encodeURIComponent("Custom branding for my invoices")}`;
 
   return (
     <div className="space-y-6">
+      {paidToken && !isQuote && invoice.balanceDue <= 0 && receiptJustMade && (
+        <PaidCelebration amountText={formatMoney(invoice.total, cur)} />
+      )}
+
+      {/* Phone hero: who, how much is still owed, and how far along it is. */}
+      <section className="app-only flex-col gap-3 rounded-2xl bg-gradient-to-br from-brand-600 to-brand-800 p-5 text-white shadow-lg">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-white/80">{client?.name ?? "No client"}</p>
+            <p className="text-xs text-white/70">{label}</p>
+          </div>
+          <span className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold capitalize">{invoice.status}</span>
+        </div>
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-white/70">
+            {isQuote ? "Quoted" : invoice.balanceDue > 0 ? "Balance due" : "Total"}
+          </p>
+          <p className="tp-amt text-[2rem] font-extrabold leading-tight tabular-nums">
+            {formatMoney(isQuote || invoice.balanceDue <= 0 ? invoice.total : invoice.balanceDue, cur)}
+          </p>
+          {dueLine && (
+            <p className={`mt-0.5 text-sm font-semibold ${dayDiff != null && dayDiff < 0 && invoice.balanceDue > 0 ? "text-amber-200" : "text-white/85"}`}>{dueLine}</p>
+          )}
+        </div>
+        {!isQuote && invoice.total > 0 && invoice.status !== "void" && (
+          <div>
+            <div className="h-2 overflow-hidden rounded-full bg-white/20" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Paid so far">
+              <div className="h-full rounded-full bg-white" style={{ width: `${pct}%` }} />
+            </div>
+            <div className="mt-1.5 flex justify-between text-xs text-white/80">
+              <span className="tp-amt">Paid {formatMoney(invoice.amountPaid, cur)}</span>
+              <span className="tp-amt">of {formatMoney(invoice.total, cur)}</span>
+            </div>
+            {invoice.depositAmount > 0 && (
+              <p className="mt-1 text-xs font-semibold text-white/90">
+                {depositMet ? "✔ Deposit received" : `Deposit ${formatMoney(invoice.depositAmount, cur)} awaited`}
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* Free-plan branding notice — vendor-only, never on the document itself */}
       {!pro && (
         <div className="no-print rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-800">
@@ -74,11 +138,11 @@ export function InvoiceDetail({
 
       {/* Action bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="web-only flex items-center gap-3">
           <h1 className="text-2xl font-bold text-ink">{invoice.number}</h1>
           <StatusBadge status={invoice.status} />
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="tp-actions flex flex-wrap gap-2">
           <WhatsAppShareButton
             path={`/d/${invoice.shareToken}`}
             label={`${isQuote ? "Quotation" : "Invoice"} ${invoice.number}`}
@@ -220,9 +284,9 @@ export function InvoiceDetail({
         <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="grid gap-6 lg:grid-cols-[1fr_320px] [&>*]:min-w-0">
         {/* Document body */}
-        <div className="card p-6">
+        <div className="card p-4 sm:p-6">
           <div className="mb-6 flex flex-wrap justify-between gap-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-muted">Bill to</p>
@@ -231,7 +295,7 @@ export function InvoiceDetail({
               {client?.phone && <p className="text-sm text-muted">{client.phone}</p>}
               {client?.kraPin && <p className="text-sm text-muted">KRA PIN: {client.kraPin}</p>}
             </div>
-            <div className="text-right text-sm">
+            <div className="text-sm sm:text-right">
               <p className="text-muted">
                 Issued: <span className="text-ink">{fmtDate(invoice.issueDate)}</span>
               </p>
@@ -243,7 +307,22 @@ export function InvoiceDetail({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Phones: each line as a row, amount right. The table needs 520px. */}
+          <ul className="divide-y divide-line sm:hidden">
+            {lines.map((l) => (
+              <li key={l.id} className="flex items-start justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="font-medium text-ink">{l.title || l.description}</p>
+                  {l.title && l.description ? <p className="text-xs text-muted">{l.description}</p> : null}
+                  <p className="mt-0.5 text-xs text-muted tabular-nums">
+                    {formatQty(l.quantityMilli)} × {formatMoney(l.unitPrice, cur)} · VAT {formatRate(l.taxRateBps)}%
+                  </p>
+                </div>
+                <p className="tp-amt flex-none font-semibold tabular-nums text-ink">{formatMoney(l.lineSubtotal, cur)}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto sm:block">
             <table className="w-full min-w-[520px]">
               <thead className="border-b border-line">
                 <tr>
@@ -333,6 +412,38 @@ export function InvoiceDetail({
             )}
 
             <div className="card p-5">
+              <p className="mb-3 text-sm font-semibold text-ink">Timeline</p>
+              <ol className="relative space-y-4 border-l-2 border-line pl-5">
+                <TimelineItem done title="Created" when={fmtDate(invoice.createdAt)} />
+                {invoice.status !== "draft" && (
+                  <TimelineItem done title="Sent" when={invoice.sentAt ? fmtDate(invoice.sentAt) : undefined} />
+                )}
+                {[...payments]
+                  .sort((a, b) => +new Date(a.paidAt) - +new Date(b.paidAt))
+                  .map((p) => (
+                    <TimelineItem
+                      key={p.id}
+                      done
+                      tone="good"
+                      title={`${formatMoney(p.amount, cur)} received`}
+                      when={`${fmtDate(p.paidAt)} · ${METHOD_LABELS[p.method] ?? p.method}${p.reference ? ` · ${p.reference}` : ""}`}
+                    />
+                  ))}
+                {invoice.status === "void" ? (
+                  <TimelineItem done tone="none" title="Voided" />
+                ) : invoice.balanceDue <= 0 && invoice.status !== "draft" ? (
+                  <TimelineItem done tone="good" title="Paid in full" when={lastPayment ? fmtDate(lastPayment.paidAt) : undefined} />
+                ) : (
+                  <TimelineItem
+                    title={invoice.status === "draft" ? "Not sent yet" : "Awaiting payment"}
+                    when={dueLine ?? undefined}
+                    tone={dayDiff != null && dayDiff < 0 ? "bad" : undefined}
+                  />
+                )}
+              </ol>
+            </div>
+
+            <div className="card p-5">
               <p className="mb-3 text-sm font-semibold text-ink">Receipts</p>
               {payments.length === 0 ? (
                 <p className="text-sm text-muted">No payments recorded yet.</p>
@@ -364,6 +475,55 @@ export function InvoiceDetail({
           </div>
         )}
       </div>
+
+      {/* Phone: the one next step for this status, docked above the tab bar. */}
+      {(() => {
+        let primary: React.ReactNode = null;
+        let secondary: React.ReactNode = null;
+        const wa = (path: string, text: string, amount: number) => (
+          <WhatsAppShareButton path={path} label={text} phone={client?.phone} amountText={formatMoney(amount, cur)} full text="WhatsApp" />
+        );
+        if (isQuote) {
+          if (invoice.status !== "accepted") {
+            primary = (
+              <form action={convertQuotationAction} className="flex-1">
+                <input type="hidden" name="id" value={invoice.id} />
+                <SubmitButton className="btn-primary h-12 w-full rounded-xl text-base" pendingText="Converting…">Convert to invoice</SubmitButton>
+              </form>
+            );
+          }
+          secondary = wa(`/d/${invoice.shareToken}`, label, invoice.total);
+        } else if (invoice.status === "draft") {
+          primary = wa(`/d/${invoice.shareToken}`, label, invoice.total);
+          secondary = (
+            <form action={setInvoiceStatusAction} className="flex-1">
+              <input type="hidden" name="id" value={invoice.id} />
+              <input type="hidden" name="status" value="sent" />
+              <SubmitButton className="btn-ghost h-12 w-full rounded-xl" pendingText="Marking…">Mark as sent</SubmitButton>
+            </form>
+          );
+        } else if (open) {
+          primary = (
+            <a href="#record-payment" className="btn-primary h-12 flex-1 rounded-xl text-base">Record payment</a>
+          );
+          secondary = wa(`/d/${invoice.shareToken}`, label, invoice.balanceDue);
+        } else if (invoice.balanceDue <= 0 && lastPayment && invoice.status !== "void") {
+          primary = (
+            <a href={`/d/${lastPayment.shareToken}`} target="_blank" rel="noreferrer" className="btn-primary h-12 flex-1 rounded-xl text-base">View receipt</a>
+          );
+          secondary = wa(`/d/${lastPayment.shareToken}`, `Receipt ${lastPayment.number}`, lastPayment.amount);
+        }
+        if (!primary && !secondary) return null;
+        return (
+          <>
+            <div className="app-only h-16" aria-hidden />
+            <div className="tp-dock app-only no-print items-stretch gap-2 [&>*]:flex-1">
+              {secondary}
+              {primary}
+            </div>
+          </>
+        );
+      })()}
     </div>
   );
 }
@@ -388,5 +548,35 @@ function Row({
         {value}
       </dd>
     </div>
+  );
+}
+
+function TimelineItem({
+  title,
+  when,
+  done,
+  tone,
+}: {
+  title: string;
+  when?: string;
+  done?: boolean;
+  tone?: "good" | "bad" | "none";
+}) {
+  const dot =
+    tone === "good"
+      ? "bg-brand-600 border-brand-600"
+      : tone === "bad"
+        ? "bg-surface border-red-500"
+        : tone === "none"
+          ? "bg-slate-400 border-slate-400"
+          : done
+            ? "bg-ink border-ink"
+            : "bg-surface border-muted";
+  return (
+    <li className="relative">
+      <span aria-hidden className={`absolute -left-[27px] top-1 h-3 w-3 rounded-full border-2 ${dot}`} />
+      <p className={`text-sm font-semibold ${tone === "bad" ? "tp-text-bad" : "text-ink"}`}>{title}</p>
+      {when && <p className="text-xs text-muted">{when}</p>}
+    </li>
   );
 }

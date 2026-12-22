@@ -231,16 +231,20 @@ button[data-pending="true"] {
 :root {
   /* Android WebViews usually report a 0 safe-area inset even though the status
      bar overlays the page, so reserve a sensible floor for it. */
-  --tp-safe-top: max(env(safe-area-inset-top, 0px), 26px);
+  --tp-safe-top: env(safe-area-inset-top, 0px);
   --tp-safe-bottom: env(safe-area-inset-bottom, 0px);
   --tp-tabbar-h: 62px;
   --tp-appbar-h: 56px;
 }
 
-/* Show native-only chrome only in the app; hide web-only chrome there. */
+/* The installed app draws under the status bar: keep a floor there. */
+[data-app="native"] { --tp-safe-top: max(env(safe-area-inset-top, 0px), 26px); }
+
+/* data-shell="app" = the installed app AND phone-sized browsers (layout.tsx):
+   both get the bottom-tab app chrome; desktop keeps the sidebar. */
 .app-only { display: none; }
-[data-app="native"] .app-only { display: flex; }
-[data-app="native"] .web-only { display: none !important; }
+[data-shell="app"] .app-only { display: flex; }
+[data-shell="app"] .web-only { display: none !important; }
 
 /* A sticky toolbar (e.g. the public document share bar) must clear the status
    bar when the page is opened INSIDE the installed app, where there is no
@@ -258,13 +262,13 @@ button[data-pending="true"] {
 .editor-actionbar {
   padding-bottom: calc(0.75rem + var(--tp-safe-bottom));
 }
-[data-app="native"] .editor-actionbar {
+[data-shell="app"] .editor-actionbar {
   bottom: calc(var(--tp-tabbar-h) + var(--tp-safe-bottom)) !important;
   z-index: 40 !important;
   padding-bottom: 0.75rem;
 }
 
-[data-app="native"] {
+[data-shell="app"] {
   -webkit-tap-highlight-color: transparent;
 }
 [data-app="native"] body {
@@ -272,17 +276,17 @@ button[data-pending="true"] {
 }
 /* Give the scroll area room for the fixed tab bar + let the app bar sit
    under the status bar via the safe-area inset. */
-[data-app="native"] .app-main-wrap {
+[data-shell="app"] .app-main-wrap {
   padding-left: 0 !important;
 }
-[data-app="native"] .app-main {
+[data-shell="app"] .app-main {
   /* Clear the fixed title bar (top) and the fixed tab bar (bottom). */
   padding-top: calc(var(--tp-safe-top) + var(--tp-appbar-h) + 12px) !important;
   padding-bottom: calc(var(--tp-tabbar-h) + var(--tp-safe-bottom) + 12px) !important;
 }
 
 /* Chrome doesn't feel like a web page: no text selection, no callout. */
-[data-app="native"] .app-chrome {
+[data-shell="app"] .app-chrome {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -303,8 +307,8 @@ button[data-pending="true"] {
   .tp-sheet, .tp-sheet-backdrop { animation: none; }
 }
 /* Pressed feedback on tappable app chrome. */
-[data-app="native"] .tp-press { transition: transform 0.08s ease, background-color 0.15s ease; }
-[data-app="native"] .tp-press:active { transform: scale(0.94); }
+[data-shell="app"] .tp-press { transition: transform 0.08s ease, background-color 0.15s ease; }
+[data-shell="app"] .tp-press:active { transform: scale(0.94); }
 
 /* Print: A4 documents. Hide app chrome, show only the document. */
 .print-only {
@@ -394,3 +398,98 @@ button[data-pending="true"] {
     justify-content: center;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Hide amounts (eye button in the app bar; docs/mobile-flagship.md). Anything
+   marked .tp-amt becomes "••••" until shown again. Remembered per device.
+--------------------------------------------------------------------------- */
+.tp-hide-amounts .tp-amt {
+  position: relative;
+  color: transparent !important;
+  white-space: nowrap;
+}
+.tp-hide-amounts .tp-amt::after {
+  content: "••••";
+  position: absolute;
+  inset: 0;
+  color: var(--color-ink, currentColor);
+  letter-spacing: 0.12em;
+  display: flex;
+  align-items: center;
+  justify-content: inherit;
+}
+.tp-hide-amounts .bg-brand-600 .tp-amt::after,
+.tp-hide-amounts [class*="from-brand"] .tp-amt::after,
+.tp-hide-amounts .text-white .tp-amt::after,
+.tp-hide-amounts .tp-amt.text-white::after { color: #fff; }
+
+/* Swipeable chip rows: no scrollbar, momentum scrolling. */
+.tp-chips { scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.tp-chips::-webkit-scrollbar { display: none; }
+
+/* Status tints for avatars and chips. Text + colour together (never colour
+   alone); dark themes get a translucent fill so they don't glow. */
+.tp-tint-brand { background: #ecfdf5; color: #047857; }
+.tp-tint-good  { background: #ecfdf5; color: #047857; }
+.tp-tint-warn  { background: #fef3c7; color: #92400e; }
+.tp-tint-bad   { background: #fef2f2; color: #b91c1c; }
+.tp-tint-info  { background: #eff6ff; color: #1d4ed8; }
+.tp-tint-none  { background: var(--color-surface-2); color: var(--color-muted); }
+:root[data-theme="dark"] .tp-tint-brand, :root[data-theme="midnight"] .tp-tint-brand,
+:root[data-theme="dark"] .tp-tint-good,  :root[data-theme="midnight"] .tp-tint-good  { background: rgb(16 185 129 / .16); color: #6ee7b7; }
+:root[data-theme="dark"] .tp-tint-warn,  :root[data-theme="midnight"] .tp-tint-warn  { background: rgb(245 158 11 / .16); color: #fcd34d; }
+:root[data-theme="dark"] .tp-tint-bad,   :root[data-theme="midnight"] .tp-tint-bad   { background: rgb(239 68 68 / .16); color: #fca5a5; }
+:root[data-theme="dark"] .tp-tint-info,  :root[data-theme="midnight"] .tp-tint-info  { background: rgb(59 130 246 / .16); color: #93c5fd; }
+.tp-text-warn { color: #b45309; }
+.tp-text-bad  { color: #dc2626; }
+:root[data-theme="dark"] .tp-text-warn, :root[data-theme="midnight"] .tp-text-warn { color: #fcd34d; }
+:root[data-theme="dark"] .tp-text-bad,  :root[data-theme="midnight"] .tp-text-bad  { color: #fca5a5; }
+
+/* ---------------------------------------------------------------------------
+   Motion. Taps 150ms, menus 160ms, the single "PAID" celebration < 1s.
+   Everything here is off under prefers-reduced-motion. */
+.tp-pop { animation: tp-pop 160ms cubic-bezier(.2,.8,.2,1); transform-origin: top right; }
+@keyframes tp-pop { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+
+.tp-celebrate {
+  position: fixed; inset: 0; z-index: 90; display: grid; place-items: center;
+  background: rgb(15 23 42 / .28); animation: tp-fade 2.2s ease forwards; cursor: pointer;
+}
+@keyframes tp-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+.tp-stamp {
+  display: flex; flex-direction: column; align-items: center; gap: .25rem;
+  padding: 1rem 2rem; border: 4px solid #059669; border-radius: 1rem; background: var(--color-surface);
+  color: #047857; transform: rotate(-8deg); box-shadow: 0 20px 50px rgb(0 0 0 / .25);
+  animation: tp-stamp 420ms cubic-bezier(.2,1.4,.4,1) both;
+}
+.tp-stamp-word { font-size: 2.75rem; font-weight: 900; letter-spacing: .18em; line-height: 1; }
+.tp-stamp-amt { font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+@keyframes tp-stamp { from { opacity: 0; transform: rotate(-8deg) scale(1.8); } to { opacity: 1; transform: rotate(-8deg) scale(1); } }
+.tp-confetti { position: absolute; left: 50%; top: 45%; width: 0; height: 0; }
+.tp-confetti i {
+  position: absolute; width: 8px; height: 12px; border-radius: 2px;
+  background: hsl(calc(var(--i) * 47) 80% 55%);
+  animation: tp-burst 900ms cubic-bezier(.1,.7,.3,1) forwards;
+  --a: calc(var(--i) * 20deg);
+}
+@keyframes tp-burst {
+  from { transform: rotate(var(--a)) translateY(0) rotate(0); opacity: 1; }
+  to { transform: rotate(var(--a)) translateY(-160px) rotate(360deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tp-pop, .tp-stamp { animation: none; }
+  .tp-confetti { display: none; }
+}
+
+/* Invoice detail, phone: secondary actions scroll sideways in one row, and the
+   primary action docks above the tab bar. */
+[data-shell="app"] .tp-actions { flex-wrap: nowrap; overflow-x: auto; margin: 0 -1rem; padding: 0 1rem 2px; scrollbar-width: none; }
+[data-shell="app"] .tp-actions::-webkit-scrollbar { display: none; }
+[data-shell="app"] .tp-actions > * { flex: none; }
+.tp-dock {
+  position: fixed; left: 0; right: 0; z-index: 40;
+  bottom: calc(var(--tp-tabbar-h) + var(--tp-safe-bottom));
+  padding: .625rem 1rem; background: var(--color-surface); border-top: 1px solid var(--color-line);
+}
+[data-shell="app"] .tp-pagehead { flex-wrap: nowrap; align-items: center; margin-bottom: 1rem; }
+[data-shell="app"] .tp-pagehead h1 { font-size: 1.625rem; letter-spacing: -.01em; }

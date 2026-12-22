@@ -5,6 +5,8 @@ import Link from "next/link";
 import { StatusBadge } from "./status-badge";
 import { SubmitButton } from "./submit-button";
 import { deleteDeliveryNoteAction } from "@/server/actions/delivery-notes";
+import { PhoneList, PhoneRow, StatusChips } from "./phone-list";
+import { RowMenu, MenuIcon, MenuDelete, menuItem } from "./row-menu";
 
 type Row = {
   id: string;
@@ -41,7 +43,12 @@ export function DeliveryNoteListView({ rows }: { rows: Row[] }) {
             </svg>
             <input className="input pl-9" placeholder="Search number or client…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <select className="input sm:w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <StatusChips
+            options={[{ value: "all", label: "All" }, ...statuses.map((s) => ({ value: s, label: s }))]}
+            value={status}
+            onChange={setStatus}
+          />
+          <select className="input hidden sm:block sm:w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="all">All statuses</option>
             {statuses.map((s) => <option key={s} value={s} className="capitalize">{s}</option>)}
           </select>
@@ -50,33 +57,34 @@ export function DeliveryNoteListView({ rows }: { rows: Row[] }) {
 
       <div className="px-1 text-xs text-muted">Showing {filtered.length} of {rows.length}</div>
 
-      <div className="space-y-2.5 md:hidden">
+      <PhoneList empty={filtered.length === 0 && <div className="p-6 text-center text-sm text-muted">No delivery notes match your filters.</div>}>
         {filtered.map((r) => (
-          <div key={r.id} className="card p-4">
-            <div className="flex items-start justify-between gap-3">
-              <Link href={`/delivery-notes/${r.id}`} className="min-w-0 flex-1">
-                <div className="font-bold text-ink">{r.number}</div>
-                <div className="truncate text-sm text-muted">{r.client}</div>
-                <div className="mt-0.5 text-xs text-muted">{r.date}</div>
-              </Link>
-              <div className="flex flex-col items-end gap-1">
-                <StatusBadge status={r.status} />
-              </div>
-            </div>
-            <div className="mt-2 flex justify-end gap-1 border-t border-line pt-2">
-              <a href={`/d/${r.shareToken}`} target="_blank" rel="noreferrer" className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-canvas hover:text-ink">View</a>
-              <Link href={`/delivery-notes/${r.id}/edit`} className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-canvas hover:text-ink">Edit</Link>
-              <form action={deleteDeliveryNoteAction} onSubmit={(e) => { if (!confirm("Delete this delivery note?")) e.preventDefault(); }}>
-                <input type="hidden" name="id" value={r.id} />
-                <SubmitButton className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-red-50 hover:text-red-600" pendingText="Deleting…">Delete</SubmitButton>
-              </form>
-            </div>
-          </div>
+          <PhoneRow
+            key={r.id}
+            href={`/delivery-notes/${r.id}`}
+            initial={r.client}
+            tint={r.status === "delivered" ? "good" : r.status === "draft" ? "none" : "info"}
+            title={r.client || "—"}
+            subtitle={<>{r.number} · {r.date}</>}
+            badge={<StatusBadge status={r.status} />}
+            menu={
+              <RowMenu>
+                {(close) => (
+                  <>
+                    <a href={`/d/${r.shareToken}`} target="_blank" rel="noreferrer" className={menuItem} onClick={close}>
+                      <MenuIcon d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z M12 9a3 3 0 100 6 3 3 0 000-6z" /> View
+                    </a>
+                    <Link href={`/delivery-notes/${r.id}/edit`} className={menuItem} onClick={close}>
+                      <MenuIcon d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /> Edit
+                    </Link>
+                    <MenuDelete action={deleteDeliveryNoteAction} id={r.id} close={close} confirmText="Delete this delivery note?" />
+                  </>
+                )}
+              </RowMenu>
+            }
+          />
         ))}
-        {filtered.length === 0 && (
-          <div className="card p-6 text-center text-sm text-muted">No delivery notes match your filters.</div>
-        )}
-      </div>
+      </PhoneList>
 
       <div className="card overflow-x-auto hidden md:block">
         <table className="w-full min-w-[560px]">

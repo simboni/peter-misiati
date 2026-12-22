@@ -83,6 +83,46 @@ export async function loadDashboard(db: DB, organizationId: string, now: Date = 
       .limit(5),
   ]);
 
+  // Needs attention: the three unpaid invoices due soonest (overdue first),
+  // and six months of invoiced vs collected for the cash-flow chart.
+  const sixMonthsAgoMs = new Date(now.getFullYear(), now.getMonth() - 5, 1).getTime();
+  const monthOf = (col: unknown) => sql<string>`strftime('%Y-%m', ${col} / 1000, 'unixepoch')`;
+  const [attention, invoicedByMonth, collectedByMonth] = await Promise.all([
+    db
+      .select({
+        id: schema.invoice.id,
+        number: schema.invoice.number,
+        balanceDue: schema.invoice.balanceDue,
+        dueDate: schema.invoice.dueDate,
+        clientName: schema.client.name,
+      })
+      .from(schema.invoice)
+      .leftJoin(schema.client, eq(schema.client.id, schema.invoice.clientId))
+      .where(and(isInvoice, sql`${MONEY_INVOICE_SQL}`, sql`${schema.invoice.balanceDue} > 0`))
+      .orderBy(sql`CASE WHEN ${schema.invoice.dueDate} IS NULL THEN 1 ELSE 0 END`, schema.invoice.dueDate)
+      .limit(3),
+    db
+      .select({ month: monthOf(schema.invoice.issueDate), total: sql<number>`COALESCE(SUM(${schema.invoice.total}), 0)` })
+      .from(schema.invoice)
+      .where(and(isInvoice, sql`${MONEY_INVOICE_SQL}`, sql`${schema.invoice.issueDate} >= ${sixMonthsAgoMs}`))
+      .groupBy(monthOf(schema.invoice.issueDate)),
+    db
+      .select({ month: monthOf(schema.payment.paidAt), total: sql<number>`COALESCE(SUM(${schema.payment.amount}), 0)` })
+      .from(schema.payment)
+      .where(and(eq(schema.payment.organizationId, organizationId), sql`${schema.payment.paidAt} >= ${sixMonthsAgoMs}`))
+      .groupBy(monthOf(schema.payment.paidAt)),
+  ]);
+  const flow = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    return {
+      key,
+      label: d.toLocaleDateString("en-KE", { month: "short" }),
+      invoiced: Number(invoicedByMonth.find((r) => r.month === key)?.total ?? 0),
+      collected: Number(collectedByMonth.find((r) => r.month === key)?.total ?? 0),
+    };
+  });
+
   const inv = invAgg[0];
   const pay = payAgg[0];
   const monthRevenue = Number(pay?.thisMonth ?? 0);
@@ -101,6 +141,12 @@ export async function loadDashboard(db: DB, organizationId: string, now: Date = 
     recent,
     topClients: topClients.map((c) => ({ id: c.id, name: c.name ?? "—", total: Number(c.total) })),
     draftCount: Number(inv?.draftCount ?? 0),
+    attention: attention.map((a) => ({
+      ...a,
+      balanceDue: Number(a.balanceDue),
+      daysOverdue: a.dueDate ? Math.floor((nowMs - new Date(a.dueDate).getTime()) / 86_400_000) : null,
+    })),
+    flow,
     noData: Number(inv?.allCount ?? 0) === 0 && Number(pay?.cnt ?? 0) === 0,
   };
 }
