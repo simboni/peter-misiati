@@ -6,8 +6,23 @@
  * the libSQL client into the browser bundle.
  */
 
+/** Every kind of record global search can return. */
+export const HIT_KINDS = [
+  "invoice",
+  "quotation",
+  "client",
+  "item",
+  "receipt",
+  "expense",
+  "credit-note",
+  "delivery-note",
+  "recurring",
+] as const;
+
+export type HitKind = (typeof HIT_KINDS)[number];
+
 export type Hit = {
-  kind: "invoice" | "quotation" | "client" | "item";
+  kind: HitKind;
   id: string;
   title: string;
   subtitle: string;

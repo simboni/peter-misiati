@@ -81,6 +81,32 @@ before(async () => {
     { id: "it1", organizationId: ORG, name: "Dry cleaning service", description: "Per garment, express", unitPrice: 50_000 },
     { id: "it2", organizationId: ORG, name: "Retired service", unitPrice: 100, active: false },
   ]);
+
+  // What an invoice was actually FOR — people remember the job, not INV-0042.
+  await db.insert(schema.invoiceLine).values([
+    { id: "l1", invoiceId: "i1", title: "Curtain cleaning", description: "Three sets, heavy", quantityMilli: 1000, unitPrice: 2_000_000, taxRateBps: 0, lineSubtotal: 2_000_000, taxAmount: 0, lineTotal: 2_000_000, sortOrder: 0 },
+  ]);
+
+  await db.insert(schema.payment).values([
+    { id: "p1", organizationId: ORG, invoiceId: "i1", clientId: "c1", number: "RCP-0001", amount: 500_000, method: "mpesa", reference: "SHJ4X2YZ01", paidAt: NOW, kind: "partial", shareToken: "rcp-tok-1" },
+    { id: "p9", organizationId: OTHER, invoiceId: "i9", clientId: "c9", number: "RCP-9999", amount: 500_000, method: "mpesa", reference: "RIVALCODE9", paidAt: NOW, kind: "partial", shareToken: "rcp-tok-9" },
+  ]);
+
+  await db.insert(schema.expense).values([
+    { id: "e1", organizationId: ORG, expenseDate: NOW, category: "Transport", payee: "Mwangi Logistics", description: "Van hire for deliveries", amount: 1_500_000, reference: "BANK-77" },
+  ]);
+
+  await db.insert(schema.creditNote).values([
+    { id: "cn1", organizationId: ORG, clientId: "c1", number: "CN-0001", issueDate: NOW, currency: "KES", reason: "Damaged linen", total: 300_000, shareToken: "cn-tok-1" },
+  ]);
+
+  await db.insert(schema.deliveryNote).values([
+    { id: "dn1", organizationId: ORG, clientId: "c1", number: "DN-0001", deliveryDate: NOW, status: "delivered", receivedBy: "Mary Wanjiru", shareToken: "dn-tok-1" },
+  ]);
+
+  await db.insert(schema.recurringInvoice).values([
+    { id: "r1", organizationId: ORG, clientId: "c1", title: "Monthly linen retainer", frequency: "monthly", interval: 1, startDate: NOW, nextRunDate: NOW, status: "active" },
+  ]);
 });
 
 after(async () => {
@@ -99,9 +125,21 @@ test("finds an invoice by the amount a person would type", async () => {
   assert.deepEqual(titles(await globalSearch(db, ORG, "45500.50")), ["INV-0043"], "decimals work");
 });
 
-test("a client's name finds the client and their invoices", async () => {
+test("a client's name finds the client and every document of theirs", async () => {
+  // Widened deliberately: this used to assert invoices and the client only,
+  // which was the whole complaint — receipts, credit notes, delivery notes
+  // and schedules were invisible to search.
   const hits = await globalSearch(db, ORG, "Zippy");
-  assert.deepEqual(titles(hits), ["INV-0042", "INV-0043", "QUO-0001", "Zippy Dry Cleaners"]);
+  assert.deepEqual(titles(hits), [
+    "CN-0001",
+    "DN-0001",
+    "INV-0042",
+    "INV-0043",
+    "Monthly linen retainer",
+    "QUO-0001",
+    "RCP-0001",
+    "Zippy Dry Cleaners",
+  ]);
 });
 
 test("clients are searchable by email and phone", async () => {
@@ -147,4 +185,65 @@ test("a one-character query does no work", async () => {
   assert.deepEqual(await globalSearch(db, ORG, "I"), []);
   assert.deepEqual(await globalSearch(db, ORG, " "), []);
   assert.deepEqual(await globalSearch(db, ORG, ""), []);
+});
+
+// --- every record type is reachable -----------------------------------------
+
+const kinds = (hits: { kind: string }[]) => hits.map((h) => h.kind).sort();
+
+test("a receipt is findable by its number", async () => {
+  assert.deepEqual(titles(await globalSearch(db, ORG, "RCP-0001")), ["RCP-0001"]);
+});
+
+test("a payment is findable by its M-Pesa code", async () => {
+  // The code is what a client sends you; it has to be searchable.
+  const hits = await globalSearch(db, ORG, "SHJ4X2YZ01");
+  assert.deepEqual(titles(hits), ["RCP-0001"]);
+  assert.equal(hits[0].kind, "receipt");
+  assert.equal(hits[0].href, "/d/rcp-tok-1");
+});
+
+test("an expense is findable by description, payee and category", async () => {
+  assert.deepEqual(titles(await globalSearch(db, ORG, "Van hire")), ["Van hire for deliveries"]);
+  assert.deepEqual(titles(await globalSearch(db, ORG, "Mwangi")), ["Van hire for deliveries"]);
+  assert.deepEqual(titles(await globalSearch(db, ORG, "Transport")), ["Van hire for deliveries"]);
+});
+
+test("a credit note is findable by number and by reason", async () => {
+  assert.deepEqual(titles(await globalSearch(db, ORG, "CN-0001")), ["CN-0001"]);
+  assert.deepEqual(titles(await globalSearch(db, ORG, "Damaged linen")), ["CN-0001"]);
+});
+
+test("a delivery note is findable by number and by who signed for it", async () => {
+  assert.deepEqual(titles(await globalSearch(db, ORG, "DN-0001")), ["DN-0001"]);
+  assert.deepEqual(titles(await globalSearch(db, ORG, "Wanjiru")), ["DN-0001"]);
+});
+
+test("a recurring schedule is findable by its title", async () => {
+  const hits = await globalSearch(db, ORG, "linen retainer");
+  assert.deepEqual(titles(hits), ["Monthly linen retainer"]);
+  assert.equal(hits[0].kind, "recurring");
+});
+
+test("an invoice is findable by what was billed, not just its number", async () => {
+  const hits = await globalSearch(db, ORG, "Curtain cleaning");
+  assert.deepEqual(titles(hits), ["INV-0042"], "the line text should find its invoice");
+});
+
+test("one client's name reaches everything of theirs", async () => {
+  // The real test of "global": one query, every kind of record.
+  const found = new Set(kinds(await globalSearch(db, ORG, "Zippy")));
+  for (const k of ["invoice", "quotation", "client", "receipt", "credit-note", "delivery-note", "recurring"]) {
+    assert.ok(found.has(k), `searching a client name should surface their ${k} (got ${[...found].join(", ")})`);
+  }
+});
+
+test("no new record type leaks across the tenant boundary", async () => {
+  assert.deepEqual(await globalSearch(db, ORG, "RIVALCODE9"), [], "another org's M-Pesa code");
+  assert.deepEqual(await globalSearch(db, ORG, "RCP-9999"), [], "another org's receipt");
+});
+
+test("an item is findable by its price", async () => {
+  // 50_000 minor units = KES 500.00, which is what someone would type.
+  assert.deepEqual(titles(await globalSearch(db, ORG, "500")), ["Dry cleaning service"]);
 });

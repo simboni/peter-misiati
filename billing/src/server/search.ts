@@ -74,6 +74,11 @@ export async function globalSearch(db: DB, organizationId: string, q: string): P
         or(
           likeEsc(schema.invoice.number, t),
           likeEsc(schema.client.name, t),
+          // What was actually billed. People remember "the laundry job", not
+          // INV-0042, so the line text has to be searchable.
+          sql`EXISTS (SELECT 1 FROM ${schema.invoiceLine} l
+                      WHERE l.invoice_id = ${schema.invoice.id}
+                        AND (l.title LIKE ${t} ESCAPE '\\' OR l.description LIKE ${t} ESCAPE '\\'))`,
           ...(amount !== null ? [eq(schema.invoice.total, amount)] : []),
         ),
       ),
@@ -116,13 +121,156 @@ export async function globalSearch(db: DB, organizationId: string, q: string): P
       and(
         eq(schema.item.organizationId, organizationId),
         eq(schema.item.active, true),
-        or(likeEsc(schema.item.name, t), likeEsc(schema.item.description, t)),
+        or(
+          likeEsc(schema.item.name, t),
+          likeEsc(schema.item.description, t),
+          likeEsc(schema.item.unit, t),
+          // Typing a price found invoices and expenses but not items.
+          ...(amount !== null ? [eq(schema.item.unitPrice, amount)] : []),
+        ),
       ),
     )
     .orderBy(schema.item.name)
     .limit(PER_GROUP);
 
-  const [docs, clients, items] = await Promise.all([docsP, clientsP, itemsP]);
+  // Receipts: the M-Pesa code is the thing people actually have in hand when
+  // a client says "I paid, here's the code".
+  const receiptsP = db
+    .select({
+      id: schema.payment.id,
+      number: schema.payment.number,
+      amount: schema.payment.amount,
+      method: schema.payment.method,
+      reference: schema.payment.reference,
+      shareToken: schema.payment.shareToken,
+      clientName: schema.client.name,
+      currency: schema.invoice.currency,
+    })
+    .from(schema.payment)
+    .leftJoin(schema.client, eq(schema.client.id, schema.payment.clientId))
+    .leftJoin(schema.invoice, eq(schema.invoice.id, schema.payment.invoiceId))
+    .where(
+      and(
+        eq(schema.payment.organizationId, organizationId),
+        or(
+          likeEsc(schema.payment.number, t),
+          likeEsc(schema.payment.reference, t),
+          likeEsc(schema.payment.note, t),
+          likeEsc(schema.client.name, t),
+          ...(amount !== null ? [eq(schema.payment.amount, amount)] : []),
+        ),
+      ),
+    )
+    .orderBy(desc(schema.payment.paidAt))
+    .limit(PER_GROUP);
+
+  const expensesP = db
+    .select({
+      id: schema.expense.id,
+      description: schema.expense.description,
+      payee: schema.expense.payee,
+      category: schema.expense.category,
+      amount: schema.expense.amount,
+      expenseDate: schema.expense.expenseDate,
+    })
+    .from(schema.expense)
+    .where(
+      and(
+        eq(schema.expense.organizationId, organizationId),
+        or(
+          likeEsc(schema.expense.description, t),
+          likeEsc(schema.expense.payee, t),
+          likeEsc(schema.expense.category, t),
+          likeEsc(schema.expense.reference, t),
+          likeEsc(schema.expense.notes, t),
+          ...(amount !== null ? [eq(schema.expense.amount, amount)] : []),
+        ),
+      ),
+    )
+    .orderBy(desc(schema.expense.expenseDate))
+    .limit(PER_GROUP);
+
+  const creditNotesP = db
+    .select({
+      id: schema.creditNote.id,
+      number: schema.creditNote.number,
+      reason: schema.creditNote.reason,
+      total: schema.creditNote.total,
+      currency: schema.creditNote.currency,
+      clientName: schema.client.name,
+    })
+    .from(schema.creditNote)
+    .leftJoin(schema.client, eq(schema.client.id, schema.creditNote.clientId))
+    .where(
+      and(
+        eq(schema.creditNote.organizationId, organizationId),
+        or(
+          likeEsc(schema.creditNote.number, t),
+          likeEsc(schema.creditNote.reason, t),
+          likeEsc(schema.client.name, t),
+          ...(amount !== null ? [eq(schema.creditNote.total, amount)] : []),
+        ),
+      ),
+    )
+    .orderBy(desc(schema.creditNote.issueDate))
+    .limit(PER_GROUP);
+
+  const deliveryNotesP = db
+    .select({
+      id: schema.deliveryNote.id,
+      number: schema.deliveryNote.number,
+      receivedBy: schema.deliveryNote.receivedBy,
+      status: schema.deliveryNote.status,
+      clientName: schema.client.name,
+    })
+    .from(schema.deliveryNote)
+    .leftJoin(schema.client, eq(schema.client.id, schema.deliveryNote.clientId))
+    .where(
+      and(
+        eq(schema.deliveryNote.organizationId, organizationId),
+        or(
+          likeEsc(schema.deliveryNote.number, t),
+          likeEsc(schema.deliveryNote.receivedBy, t),
+          likeEsc(schema.deliveryNote.notes, t),
+          likeEsc(schema.client.name, t),
+        ),
+      ),
+    )
+    .orderBy(desc(schema.deliveryNote.deliveryDate))
+    .limit(PER_GROUP);
+
+  const recurringP = db
+    .select({
+      id: schema.recurringInvoice.id,
+      title: schema.recurringInvoice.title,
+      frequency: schema.recurringInvoice.frequency,
+      status: schema.recurringInvoice.status,
+      clientName: schema.client.name,
+    })
+    .from(schema.recurringInvoice)
+    .leftJoin(schema.client, eq(schema.client.id, schema.recurringInvoice.clientId))
+    .where(
+      and(
+        eq(schema.recurringInvoice.organizationId, organizationId),
+        or(
+          likeEsc(schema.recurringInvoice.title, t),
+          likeEsc(schema.client.name, t),
+        ),
+      ),
+    )
+    .limit(PER_GROUP);
+
+  const [docs, clients, items, receipts, expenses, creditNotes, deliveryNotes, recurring] =
+    await Promise.all([
+      docsP,
+      clientsP,
+      itemsP,
+      receiptsP,
+      expensesP,
+      creditNotesP,
+      deliveryNotesP,
+      recurringP,
+    ]);
 
   const hits: Hit[] = [];
 
@@ -158,6 +306,67 @@ export async function globalSearch(db: DB, organizationId: string, q: string): P
       subtitle: i.description || `per ${i.unit}`,
       href: `/items/${i.id}`,
       amount: i.unitPrice,
+    });
+  }
+
+  for (const r of receipts) {
+    const how = [r.method === "mpesa" ? "M-Pesa" : r.method, r.reference].filter(Boolean).join(" · ");
+    hits.push({
+      kind: "receipt",
+      id: r.id,
+      title: r.number,
+      subtitle: [r.clientName, how].filter(Boolean).join(" — ") || "Receipt",
+      // Receipts have no in-app detail page; the share page is the receipt.
+      href: `/d/${r.shareToken}`,
+      amount: r.amount,
+      currency: r.currency ?? "KES",
+    });
+  }
+
+  for (const e of expenses) {
+    hits.push({
+      kind: "expense",
+      id: e.id,
+      title: e.description,
+      subtitle: [e.payee, e.category].filter(Boolean).join(" · ") || "Expense",
+      href: `/expenses/${e.id}/edit`,
+      amount: e.amount,
+    });
+  }
+
+  for (const c of creditNotes) {
+    hits.push({
+      kind: "credit-note",
+      id: c.id,
+      title: c.number,
+      subtitle: [c.clientName, c.reason].filter(Boolean).join(" — ") || "Credit note",
+      href: `/credit-notes/${c.id}`,
+      amount: c.total,
+      currency: c.currency,
+    });
+  }
+
+  for (const d of deliveryNotes) {
+    hits.push({
+      kind: "delivery-note",
+      id: d.id,
+      title: d.number,
+      subtitle: [d.clientName, d.receivedBy ? `received by ${d.receivedBy}` : null]
+        .filter(Boolean)
+        .join(" — ") || "Delivery note",
+      href: `/delivery-notes/${d.id}`,
+      status: d.status,
+    });
+  }
+
+  for (const r of recurring) {
+    hits.push({
+      kind: "recurring",
+      id: r.id,
+      title: r.title || `${r.clientName ?? "Recurring"} — ${r.frequency}`,
+      subtitle: [r.clientName, `repeats ${r.frequency}`].filter(Boolean).join(" · "),
+      href: `/recurring/${r.id}/edit`,
+      status: r.status,
     });
   }
 

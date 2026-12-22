@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatMoney } from "@/server/money";
-import { SMART_QUERIES, type Hit } from "@/lib/search";
+import { HIT_KINDS, SMART_QUERIES, type Hit } from "@/lib/search";
 import { useModKey } from "@/lib/use-mod-key";
 
 /**
@@ -69,6 +69,11 @@ const KIND_META: Record<Hit["kind"], { group: string; icon: string }> = {
   quotation: { group: "Quotations", icon: "M6 2h8l4 4v16H6zM14 2v4h4M9 13h6M9 17h4" },
   client: { group: "Clients", icon: "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8z" },
   item: { group: "Items", icon: "M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8" },
+  receipt: { group: "Receipts", icon: "M5 3h14v18l-2.5-1.6L14 21l-2-1.4L10 21l-2.5-1.6L5 21zM8.5 8h7M8.5 12h7" },
+  expense: { group: "Expenses", icon: "M3 7a2 2 0 012-2h12a2 2 0 012 2v2M3 7v10a2 2 0 002 2h14a2 2 0 002-2v-4M21 13h-4a2 2 0 010-4h4z" },
+  "credit-note": { group: "Credit notes", icon: "M6 2h9l3 3v17l-3-2-3 2-3-2-3 2V2zM9 13h6M14 9l-4 4M10 9l4 4" },
+  "delivery-note": { group: "Delivery notes", icon: "M1 4h13v10H1zM14 8h4l3 3v3h-7zM5.5 18a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM18.5 18a1.5 1.5 0 100-3 1.5 1.5 0 000 3z" },
+  recurring: { group: "Recurring", icon: "M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3" },
 };
 
 type Row =
@@ -193,7 +198,8 @@ export function CommandPalette() {
       }
     }
 
-    for (const kind of ["invoice", "quotation", "client", "item"] as const) {
+    // Order matters: what a vendor is most likely hunting for comes first.
+    for (const kind of HIT_KINDS) {
       const inKind = hits.filter((h) => h.kind === kind);
       if (inKind.length === 0) continue;
       out.push({ type: "header", key: `h-${kind}`, label: KIND_META[kind].group });
@@ -292,7 +298,7 @@ export function CommandPalette() {
               setActive(0);
             }}
             onKeyDown={onKeyDown}
-            placeholder="Search invoices, clients, items — or jump to an action…"
+            placeholder="Search anything — invoices, receipts, clients, expenses, M-Pesa codes…"
             className="w-full bg-transparent py-3.5 text-[15px] text-ink outline-none placeholder:text-muted"
             aria-label="Search"
             autoComplete="off"
