@@ -157,6 +157,48 @@ export const showcase: Showcase[] = [
     ],
   },
   {
+    // The product's own UI, captured from the two fictional demo households
+    // the app ships with (one green, one red), so no real person's money is
+    // on the wall.
+    slug: "smp-money-plan",
+    client: "SMP Money Plan",
+    outcome: "Tells a household where this month's money should go, which debt to clear first, and whether the side business is actually making money.",
+    live: "https://plan.smpcredits.co.ke",
+    liveLabel: "plan.smpcredits.co.ke",
+    hero: {
+      src: "/mockups/money-plan-home.webp",
+      alt: "SMP Money Plan — a green-zone household: health score 85, income, essentials, debt and emergency fund, and this month's split",
+      caption: "Where the money stands, in one score",
+      width: 1600,
+      height: 1000,
+    },
+    proof: [
+      {
+        src: "/mockups/thumbs/money-plan-business.webp",
+        alt: "SMP Money Plan — a mitumba stall losing KES 1,380 a month, with margins and break-even sales",
+        caption: "A stall that loses money, and what it must sell to stop",
+        width: 800,
+        height: 500,
+      },
+      {
+        src: "/mockups/thumbs/money-plan-phone-red.webp",
+        alt: "SMP Money Plan on a phone — a household in the red zone",
+        caption: "The red zone, with the first step back",
+        width: 700,
+        height: 1192,
+        phone: true,
+      },
+      {
+        src: "/mockups/thumbs/money-plan-coach.webp",
+        alt: "SMP Money Plan — the AI money coach and its suggested questions",
+        caption: "An AI coach that answers from the household's own numbers",
+        width: 700,
+        height: 1192,
+        phone: true,
+      },
+    ],
+  },
+  {
     // Earns a gallery on the same terms as the rest: four screens captured out
     // of the system a business is selling from today, not a front page.
     slug: "riziki-chemicals",

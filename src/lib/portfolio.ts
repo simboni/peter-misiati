@@ -303,17 +303,20 @@ export const projects: Project[] = [
     problem:
       "Teams juggle tasks, docs, goals and reporting across half a dozen tools. The all-in-one option (ClickUp) is powerful but closed and pricey. I wanted a clean, open, self-hostable alternative that a team can own — without giving up multi-tenancy, real-time collaboration or security.",
     approach:
-      "I'm building StackUp module by module — each a working, testable slice: Workspaces → Spaces → Folders → Lists → Tasks, with List / Board / Calendar / Gantt views, Docs, Goals, Dashboards, Time Tracking and Automations. A NestJS API over raw SQL, a Next.js web client and a Capacitor mobile shell share one typed contract.",
+      "I'm building StackUp module by module — each a working, testable slice: Workspaces → Spaces → Folders → Lists → Tasks, with List / Board / Calendar / Gantt views, Docs, Goals, Dashboards, Time Tracking and Automations. The latest modules are a Daily Journal (what I did, what's next, what's blocking me), a phone-first app shell, and reminders: a nudge to write the day's journal and a morning digest of what is due or overdue, in the inbox and by email. A NestJS API over raw SQL, a Next.js web client and a Capacitor mobile shell share one typed contract.",
     architecture: [
       "NestJS 11 API over raw SQL (pg); Next.js 15 + React 19 web (static export); Capacitor Android app — one pnpm monorepo, shared types.",
       "PostgreSQL 16 multi-tenancy via fail-closed Row-Level-Security: the app role is NOBYPASSRLS, every workspace table FORCEs RLS, no workspace context denies every query.",
       "Argon2id passwords with two-stage JWTs (identity → workspace-scoped access) and rotating refresh tokens; append-only audit log.",
       "A CI gate asserts cross-workspace isolation on every push; self-hosted on a single VPS \u2014 one container serves the API and the web export from the same origin, behind Caddy.",
+      "Daily Journal with team view, blockers and leave; reminders run inside the API on a timer, each claimed in the same transaction as its notification so a re-run never sends twice.",
+      "Email through a rate-capped outbox (as it happens, daily summary or off, per person) and phone push for new notifications.",
     ],
     highlights: [
       "Security-first multi-tenancy — tenant isolation enforced in the database, not just the app, and proven by a CI gate.",
       "One codebase, three clients (API, web, mobile) sharing a typed contract.",
       "Open and self-hostable — a team can own its data end to end.",
+      "A daily journal and reminders that keep a team's stand-up and deadlines moving without a meeting.",
     ],
     impact: [
       { value: "Multi-tenant", label: "Fail-closed RLS" },
@@ -378,29 +381,31 @@ export const projects: Project[] = [
     type: "Product",
     year: "2026",
     role: "Full-stack development",
-    stack: ["Next.js 16", "TypeScript", "Cloudflare D1", "Drizzle ORM", "better-auth", "M-Pesa"],
+    stack: ["Next.js 16", "TypeScript", "SQLite (libSQL)", "Drizzle ORM", "better-auth", "M-Pesa", "Capacitor", "Docker"],
     tags: ["Fintech", "SaaS", "Web App"],
     featured: true,
     cover: { from: "from-green-600", to: "to-ink-900", initials: "TP" },
     logo: "/logos/tallypay.png",
     logoBg: "#ffffff",
     category: "Web Apps",
-    links: { live: "https://tallypay.co.ke" },
+    links: { live: "https://tallypay.smp.co.ke" },
     problem:
       "Freelancers and small businesses in Kenya juggle quotes, invoices, VAT, deposits and receipts across spreadsheets and WhatsApp — with no clean way to get paid or see what's outstanding.",
     approach:
-      "I built TallyPay as a multi-tenant SaaS: every business gets an isolated workspace to run the full money cycle — quotation → invoice (deposit + balance + 16% VAT) → receipt — with clients, a catalogue, delivery notes, share/PDF links, M-Pesa collection and a money dashboard. A free/Pro white-label split and a cross-tenant admin console round it out.",
+      "I built TallyPay as a multi-tenant SaaS: every business gets an isolated workspace to run the full money cycle — quotation → invoice (deposit + balance + 16% VAT) → receipt — with clients, a catalogue, delivery notes, share/PDF links, M-Pesa collection and a money dashboard. A free/Pro white-label split and a cross-tenant admin console round it out. Most owners run their business from a phone, so the latest release makes the phone the flagship: an app shell with bottom tabs, a dashboard that leads with what needs attention, one-tap call and WhatsApp to clients who owe, and an invoice screen built around the balance and its payments.",
     architecture: [
-      "Next.js 16 (App Router + Server Actions) on Cloudflare Workers via OpenNext.",
-      "Cloudflare D1 (SQLite) + Drizzle ORM; better-auth multi-tenant orgs — every query scoped by requireOrg().",
+      "Next.js 16 (App Router + Server Actions), moved off Cloudflare Workers to a self-hosted container on my own VPS behind Caddy, with nightly backups.",
+      "SQLite (libSQL) + Drizzle ORM; better-auth multi-tenant orgs — every query scoped by requireOrg().",
       "Money as integer KES cents, VAT in basis points — unit-tested accounting.",
       "M-Pesa STK push (Kopo Kopo) with auto-receipting; per-vendor accounts encrypted at rest.",
-      "A4 PDF share links (Cloudflare Browser Rendering), Resend email, admin console with KPIs + audit log.",
+      "A4 PDF share links, transactional email, admin console with KPIs + audit log.",
+      "Phone-first shell on every phone browser and the Capacitor Android app: hide-amounts toggle, six-month cash-flow chart, status chips, a payment timeline and an action dock on each invoice.",
     ],
     highlights: [
       "True multi-tenant SaaS — isolated workspaces, free/Pro white-label, admin console.",
       "M-Pesa collection with automatic receipting and per-vendor payout accounts.",
       "Correct-by-design accounting — integer cents, basis-point VAT, unit-tested.",
+      "Built for the phone the owner actually runs the business from, not shrunk from a desktop screen.",
     ],
     impact: [
       { value: "Multi-tenant", label: "SaaS workspaces" },
@@ -697,7 +702,7 @@ export const projects: Project[] = [
     slug: "smp-credits",
     title: "SMP Credits",
     summary:
-      "Modern lending, powered by M-Pesa — a back office for the lending team and an app for members, on web and Android. Loans, savings, approvals, payments and reporting in one system.",
+      "Modern lending, powered by M-Pesa — a back office for the lending team and an app for members, on web and Android. Loans, savings, approvals, payments and reporting in one system, now with daily SME loans and a free money planner for members.",
     type: "Product",
     year: "2026",
     role: "Product design & full-stack engineering",
@@ -724,12 +729,16 @@ export const projects: Project[] = [
       "Work queues that surface what needs a human: loans waiting for approval, unallocated payments, members to review and loans ageing past 90 days.",
       "Tiered member loan levels, savings with deposit and withdrawal, staff roles and an audit log of who did what.",
       "Light and dark themes across admin and member app; Play Store build with icon and store listing assets.",
+      "SME Daily Loans (sme.smpcredits.co.ke): small business loans repaid daily, with a KES 200 registration, officer approval, a daily collection sheet, pay-ahead and early clearance, on its own ledger accounts so the main books are untouched.",
+      "Maker-checker on money: a payment entered by staff waits for a second person before it touches a balance; the ledger is append-only, in integer cents.",
+      "SMP Money Plan (plan.smpcredits.co.ke): a free personal-finance planner that shows members their live SMP loans next to everything else they owe — see its own case study.",
     ],
     highlights: [
       "One system covering both sides of lending — the team's back office and the member's phone.",
       "M-Pesa repayment in seconds, replacing SMS reconciliation with automatic allocation.",
       "Work queues and an audit log that turn a spreadsheet into something a lender can actually control.",
       "Shipped to web and Android from one product, with store-ready listing assets.",
+      "One customer record across main loans, daily SME loans and the money planner: one phone number, one PIN.",
     ],
     impact: [
       { value: "Web + Android", label: "Member app" },
@@ -742,6 +751,50 @@ export const projects: Project[] = [
       { src: "/mockups/smp-credits-member.webp", alt: "SMP Credits member app — loan balance, savings and M-Pesa repayment" },
       { src: "/mockups/smp-credits-reports.webp", alt: "SMP Credits admin — reports" },
       { src: "/mockups/smp-credits-android.webp", alt: "SMP Credits on Android — member home screen" },
+    ],
+  },
+  {
+    slug: "smp-money-plan",
+    title: "SMP Money Plan",
+    summary:
+      "A free personal-finance planner for Kenya: it tells you where each shilling of this month's income should go, whether every debt can be cleared on time, and whether you're in the green, orange or red zone — with an AI money coach that works from your own numbers.",
+    type: "Product",
+    year: "2026",
+    role: "Product design & full-stack engineering",
+    stack: ["Next.js 16", "React 19", "TypeScript", "PostgreSQL", "Drizzle ORM", "Claude API", "PWA"],
+    tags: ["Fintech", "Web App", "Product", "AI"],
+    featured: true,
+    cover: { from: "from-green-600", to: "to-ink-950", initials: "MP" },
+    category: "Web Apps",
+    links: { live: "https://plan.smpcredits.co.ke" },
+    problem:
+      "Most people I lend to don't have a budgeting problem, they have a sequencing problem: rent, school fees, Fuliza, a chama loan and a promised payment that hasn't arrived, all due at once. Budgeting apps assume a monthly salary; real income here is often daily, casual or owed. And a lender has every reason to say \u201cborrow more\u201d \u2014 so a planner from a lender has to be built never to say it.",
+    approach:
+      "I built Money Plan around one engine that runs a waterfall over the month's income: essentials first, then debt minimums, what's needed to meet each due date, very expensive debt, a starter cushion, wants, then savings and investing. Income can be monthly, weekly, daily or one-off, and money you're still waiting for doesn't count until it arrives. It tracks what you own (and which assets sit idle), runs each small business's profit or loss with margins and break-even, and gives a health score with the steps back to green. Premium adds an AI coach that answers in English or Kiswahili \u2014 but every figure it quotes comes from the same tested engine, not the model's arithmetic.",
+    architecture: [
+      "Next.js 16 server components and server actions over PostgreSQL with Drizzle; its own host and sign-in (email code + 6-digit PIN), installable as a home-screen app.",
+      "A pure TypeScript planning engine in integer cents, shared by the server and the browser so a what-if (more income, an emergency, a new cost) recalculates instantly without saving anything.",
+      "Debt feasibility for every loan: what it needs each month to meet its due date, whether the plan pays it, and the shortest term to ask a lender for when it won't fit; a five-year projection to the debt-free month.",
+      "Business accounts per business: sales, stock and running costs, gross and net margin, break-even sales; a profit counts as income, a loss as money the household has to cover.",
+      "AI coach on the Claude API with eight deterministic tools \u2014 plan summary, what-if, loan calculator (flat vs reducing balance, true rate with fees), debt-strategy comparison, savings goals, business check, asset review and monthly statements \u2014 a capped tool loop, prompt caching, private chat history and a daily limit.",
+      "Links to SMP Credits: a member's live loans appear as read-only debts. Staff can't read anyone's plan.",
+    ],
+    highlights: [
+      "Built for irregular income \u2014 casual work, daily takings and money owed \u2014 not just a monthly salary.",
+      "A lender's planner that never suggests borrowing, and shows the true cost of any loan you're offered.",
+      "An AI coach whose numbers are computed, not guessed, and who knows Fuliza, chamas, SACCOs and money market funds.",
+      "Small-business accounting a mama mboga can read: what she made, what it cost, and what she needs to sell to break even.",
+    ],
+    impact: [
+      { value: "Green · orange · red", label: "Health score" },
+      { value: "8 tools", label: "Behind the AI coach" },
+      { value: "Free", label: "Premium adds the coach" },
+    ],
+    media: [
+      { src: "/mockups/money-plan-home.webp", alt: "SMP Money Plan — a green-zone household: health score 85, income, essentials, debt and emergency fund, and this month's split" },
+      { src: "/mockups/money-plan-business.webp", alt: "SMP Money Plan — a mitumba stall losing KES 1,380 a month: sales, stock and running costs, margins and break-even sales" },
+      { src: "/mockups/money-plan-month.webp", alt: "SMP Money Plan — this month's plan, step by step: essentials, debt minimums, wants, clearing expensive debt early and investments" },
+      { src: "/mockups/money-plan-phones.webp", alt: "SMP Money Plan on a phone — a household in the green zone, one in the red zone, and the AI money coach" },
     ],
   },
   {

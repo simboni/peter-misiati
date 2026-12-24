@@ -27,7 +27,7 @@ import {
 } from "@/components/icons";
 
 /** The hero carousel. Dashboards only — the screen a business actually works
-    in, rather than the front page it shows the public. All five are cropped to
+    in, rather than the front page it shows the public. All six are cropped to
     exactly 1600x900 so the track cannot change shape as it advances. */
 const heroSlides = [
   { src: "/hero/hero-gym.webp", alt: "Fit Generations Gym — money in, money out and what is still owed" },
@@ -35,6 +35,7 @@ const heroSlides = [
   { src: "/hero/hero-expenses.webp", alt: "Fit Generations Gym — the month's expenses and where they went" },
   { src: "/hero/hero-reports.webp", alt: "SMP Credits — lending reports" },
   { src: "/hero/hero-stackup.webp", alt: "StackUp — the planning dashboard" },
+  { src: "/hero/hero-money-plan.webp", alt: "SMP Money Plan — a household's health score and this month's split" },
 ];
 
 export default function HomePage() {
